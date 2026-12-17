@@ -512,24 +512,22 @@ class MainActivity : Activity() {
     }
 
     private fun buildQuarantine(page: LinearLayout) {
-        buildHeader(page, "Изолированные копии APK")
+        buildHeader(page, "Изолированные файлы")
         page.addView(space(15))
         page.addView(messageCard(
             "Как работает карантин",
-            "Карантин хранит копии выбранных APK в закрытой внутренней папке Shield Protect. Исходный файл в загрузках не удаляется. Карантин не отключает уже установленное приложение и не является системной изоляцией."
+            "Карантин хранит выбранные файлы в закрытой внутренней папке Shield Protect. Исходный файл не удаляется. Это локальное хранение копии, а не системная изоляция: карантин не отключает уже установленное приложение."
         ))
         val entries = quarantineEntries()
-        page.addView(text("Файлы в карантине: ${entries.size}", 18f, Color.WHITE, true))
+        page.addView(text("Файлов в карантине: ${entries.size}", 18f, Color.WHITE, true))
         page.addView(space(8))
         if (entries.isEmpty()) {
             page.addView(messageCard(
                 "Карантин пуст",
-                "После анализа APK можно нажать «Поместить копию в карантин»."
+                "После проверки любого файла можно выбрать «Поместить копию в карантин»."
             ))
         } else {
-            entries.forEach { entry ->
-                page.addView(quarantineCard(entry))
-            }
+            entries.forEach { entry -> page.addView(quarantineCard(entry)) }
         }
     }
 
@@ -1168,6 +1166,11 @@ class MainActivity : Activity() {
 
     private fun quarantineDirectory(): File = File(filesDir, "quarantine")
 
+    private fun quarantineFile(entry: QuarantineEntry): File {
+        val storedName = entry.storedFile.ifBlank { entry.id + ".apk" }
+        return File(quarantineDirectory(), storedName)
+    }
+
     private fun quarantineEntries(): List<QuarantineEntry> {
         val array = try { JSONArray(preferences.getString(KEY_QUARANTINE, "[]")) } catch (_: Exception) {
             JSONArray()
@@ -1180,9 +1183,10 @@ class MainActivity : Activity() {
                 originalName = obj.optString("name"),
                 packageName = obj.optString("package"),
                 sha256 = obj.optString("sha256"),
-                createdAt = obj.optLong("createdAt")
+                createdAt = obj.optLong("createdAt"),
+                storedFile = obj.optString("storedFile")
             )
-            if (File(quarantineDirectory(), entry.id + ".apk").exists()) results.add(entry)
+            if (quarantineFile(entry).exists()) results.add(entry)
         }
         return results
     }
@@ -1196,6 +1200,7 @@ class MainActivity : Activity() {
                 put("package", entry.packageName)
                 put("sha256", entry.sha256)
                 put("createdAt", entry.createdAt)
+                put("storedFile", entry.storedFile)
             })
         }
         preferences.edit().putString(KEY_QUARANTINE, array.toString()).apply()
@@ -1206,23 +1211,23 @@ class MainActivity : Activity() {
         box.addView(text(entry.originalName, 14f, Color.WHITE, true))
         box.addView(space(4))
         box.addView(text(
-            "Пакет: ${entry.packageName}\nДобавлен: ${formatDate(entry.createdAt)}",
+            "Тип: ${entry.packageName}\nДобавлен: ${formatDate(entry.createdAt)}",
             10.5f, 0xFF9FB5CB.toInt()
         ))
         box.addView(space(7))
         box.addView(text("SHA-256: ${entry.sha256}", 10f, 0xFFD0DFEF.toInt()))
         box.addView(space(9))
-        box.addView(smallButton("Сохранить копию в файлы") {
+        box.addView(smallButton("Экспортировать копию") {
             exportQuarantinedFile(entry)
         }, fullWidth())
         box.addView(space(5))
         box.addView(smallButton("Удалить из карантина") {
             AlertDialog.Builder(this)
                 .setTitle("Удалить копию?")
-                .setMessage("Файл будет безвозвратно удалён из карантина Shield Protect. Исходный файл, если он ещё существует, не изменится.")
+                .setMessage("Файл будет безвозвратно удалён из карантина Shield Protect. Исходный файл не затрагивается.")
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Удалить") { _, _ ->
-                    File(quarantineDirectory(), entry.id + ".apk").delete()
+                    quarantineFile(entry).delete()
                     writeQuarantineEntries(quarantineEntries().filterNot { it.id == entry.id })
                     saveHistory("Карантин", entry.originalName, "Копия удалена", entry.sha256)
                     showTab(TAB_QUARANTINE)
@@ -1233,7 +1238,7 @@ class MainActivity : Activity() {
     }
 
     private fun exportQuarantinedFile(entry: QuarantineEntry) {
-        val file = File(quarantineDirectory(), entry.id + ".apk")
+        val file = quarantineFile(entry)
         if (!file.exists()) {
             showTab(TAB_QUARANTINE)
             return
@@ -1241,7 +1246,7 @@ class MainActivity : Activity() {
         pendingExportFile = file
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/vnd.android.package-archive"
+            type = "application/octet-stream"
             putExtra(Intent.EXTRA_TITLE, entry.originalName)
         }
         startActivityForResult(intent, REQUEST_EXPORT)
@@ -1260,7 +1265,7 @@ class MainActivity : Activity() {
                     saveHistory("Карантин", source.name, "Копия экспортирована через системный диалог", "")
                     AlertDialog.Builder(this)
                         .setTitle("Файл сохранён")
-                        .setMessage("Копия APK экспортирована. Экспорт не устанавливает приложение.")
+                        .setMessage("Копия экспортирована через системный диалог. Экспорт не устанавливает и не запускает файл.")
                         .setPositiveButton("ОК", null)
                         .show()
                 }
@@ -1492,7 +1497,7 @@ class MainActivity : Activity() {
         val score: Int
     )
 
-    private data class ApkReport(
+    private data class FileReport(
         val label: String,
         val packageName: String,
         val version: String,
@@ -1502,7 +1507,10 @@ class MainActivity : Activity() {
         val score: Int,
         val risk: String,
         val exportedComponents: Int,
-        val knownHashMatch: Boolean
+        val knownHashMatch: Boolean,
+        val detectedType: String,
+        val sizeBytes: Long,
+        val isApk: Boolean
     )
 
     private data class QuarantineEntry(
@@ -1510,7 +1518,8 @@ class MainActivity : Activity() {
         val originalName: String,
         val packageName: String,
         val sha256: String,
-        val createdAt: Long
+        val createdAt: Long,
+        val storedFile: String = ""
     )
 
     private data class HistoryEntry(
@@ -1526,12 +1535,17 @@ class MainActivity : Activity() {
         private const val TAB_SCANNER = "scanner"
         private const val TAB_QUARANTINE = "quarantine"
         private const val TAB_HISTORY = "history"
+        private const val TAB_DEVICE = "device"
         private const val PREFS_NAME = "shield_local_data"
         private const val KEY_HISTORY = "history_json"
         private const val KEY_QUARANTINE = "quarantine_json"
-        private const val REQUEST_APK = 2041
+        private const val KEY_MONITOR_URI = "monitor_tree_uri"
+        private const val KEY_MONITOR_ACTIVE = "monitor_active"
+        private const val REQUEST_FILE = 2041
         private const val REQUEST_EXPORT = 2042
-        private const val MAX_APK_BYTES = 150L * 1024L * 1024L
+        private const val REQUEST_FOLDER = 2043
+        private const val REQUEST_NOTIFICATIONS = 2044
+        private const val MAX_FILE_BYTES = 150L * 1024L * 1024L
         private const val MAX_HISTORY = 50
     }
 }
