@@ -1,0 +1,89 @@
+package com.shieldprotect.app
+
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+
+data class ThreatFinding(
+    val label: String,
+    val packageName: String,
+    val score: Int,
+    val reasons: List<String>,
+    val lastUpdateTime: Long
+) {
+    val isHighRisk: Boolean get() = score >= 8
+}
+
+/**
+ * Explainable, offline rules. Ordinary permissions and installer identity are
+ * deliberately not treated as malware indicators on their own.
+ */
+object ThreatEngine {
+
+    fun assessInstalledApp(
+        packageManager: PackageManager,
+        app: ApplicationInfo,
+        info: PackageInfo
+    ): ThreatFinding? {
+        if ((app.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return null
+
+        val requested = info.requestedPermissions?.toSet() ?: emptySet()
+        val services = info.services ?: emptyArray()
+
+        val accessibility = services.any {
+            it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE"
+        }
+        val deviceAdmin = services.any {
+            it.permission == "android.permission.BIND_DEVICE_ADMIN"
+        }
+        val overlay = "android.permission.SYSTEM_ALERT_WINDOW" in requested
+        val canInstallPackages = "android.permission.REQUEST_INSTALL_PACKAGES" in requested
+        val smsGroup = "android.permission.READ_SMS" in requested &&
+            "android.permission.SEND_SMS" in requested
+        val debuggable = (app.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+        val reasons = mutableListOf<String>()
+        var score = 0
+
+        if (accessibility && overlay && canInstallPackages) {
+            reasons.add("Accessibility + overlay + возможность установки APK")
+            score += 9
+        }
+        if (accessibility && smsGroup && canInstallPackages) {
+            reasons.add("Доступ к SMS + Accessibility + установка APK")
+            score += 9
+        }
+        if (deviceAdmin && overlay && canInstallPackages) {
+            reasons.add("Права администратора + overlay + установка APK")
+            score += 8
+        }
+        if (accessibility && deviceAdmin && canInstallPackages) {
+            reasons.add("Сочетание специальных возможностей, администратора и установки APK")
+            score += 8
+        }
+
+        // Debug mode alone is not enough to flag a normal app.
+        if (debuggable && score > 0) {
+            reasons.add("Дополнительный фактор: приложение собрано в режиме отладки")
+            score += 1
+        }
+
+        if (score < ALERT_SCORE) return null
+
+        val label = try {
+            packageManager.getApplicationLabel(app).toString()
+        } catch (_: Exception) {
+            app.packageName
+        }
+
+        return ThreatFinding(
+            label = label,
+            packageName = app.packageName,
+            score = score,
+            reasons = reasons.distinct(),
+            lastUpdateTime = info.lastUpdateTime
+        )
+    }
+
+    private const val ALERT_SCORE = 8
+}
