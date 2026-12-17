@@ -1064,7 +1064,7 @@ class MainActivity : Activity() {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
         page.addView(space(14))
-        page.addView(text("Shield Protect 1.6 · Локальная обработка", 10.5f, UI_MUTED))
+        page.addView(text("Shield Protect 1.7 · Локальная обработка", 10.5f, UI_MUTED))
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
@@ -1551,7 +1551,8 @@ class MainActivity : Activity() {
                 AlertDialog.Builder(this)
                     .setTitle("Уведомления не разрешены")
                     .setMessage("Без разрешения Android может не показывать предупреждения о новых подозрительных APK. Разреши уведомления в настройках приложения и повтори запуск.")
-                    .setPositiveButton("ОК", null)
+                    .setPositiveButton("Открыть настройки") { _, _ -> openNotificationSettings() }
+                    .setNegativeButton("Позже", null)
                     .show()
             }
         }
