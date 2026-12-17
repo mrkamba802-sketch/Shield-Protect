@@ -695,6 +695,220 @@ class MainActivity : Activity() {
         page.addView(box)
     }
 
+
+    private fun buildIntelligence(page: LinearLayout) {
+        buildHeader(page, "Shield Intelligence")
+        page.addView(space(21))
+        page.addView(text("АНАЛИТИКА УГРОЗ", 10f, UI_ACCENT, true))
+        page.addView(space(5))
+        page.addView(text("Понимай каждый сигнал.", 23f, UI_TEXT, true))
+        page.addView(space(7))
+        page.addView(text(
+            "Локальный движок правил оценивает сочетания функций приложений и показывает причины для ручной проверки.",
+            12f, UI_MUTED
+        ))
+        page.addView(space(14))
+
+        val engine = card()
+        engine.addView(text("ДВИЖОК ПРАВИЛ", 10f, UI_ACCENT, true))
+        engine.addView(space(6))
+        engine.addView(text("Активен · работает офлайн", 17f, UI_TEXT, true))
+        engine.addView(space(5))
+        engine.addView(text(
+            "Проверяются сочетания чувствительных разрешений и компонентов. Отдельное обычное разрешение не означает, что приложение вредоносно.",
+            11.5f, UI_MUTED
+        ))
+        page.addView(engine)
+
+        val model = card()
+        model.addView(text("ML-МОДЕЛЬ", 10f, UI_MUTED, true))
+        model.addView(space(6))
+        model.addView(text("Не подключена", 16f, UI_TEXT, true))
+        model.addView(space(5))
+        model.addView(text(
+            "Для настоящего AI необходимы проверенная обученная модель и совместимый анализатор признаков APK. Пока мы не показываем эвристики как нейросетевые результаты.",
+            11.5f, UI_MUTED
+        ))
+        page.addView(model)
+
+        val signatures = card()
+        signatures.addView(text("БАЗА СИГНАТУР", 10f, UI_MUTED, true))
+        signatures.addView(space(6))
+        signatures.addView(text("0 проверенных SHA-256", 16f, UI_TEXT, true))
+        signatures.addView(space(5))
+        signatures.addView(text(
+            "Проверенная и обновляемая база вредоносных хешей ещё не подключена.",
+            11.5f, UI_MUTED
+        ))
+        page.addView(signatures)
+
+        page.addView(space(10))
+        sectionHeading(page, "Результаты на этом устройстве", "Последняя проверка")
+        if (appFindings.isEmpty()) {
+            emptyState(
+                page,
+                "✧",
+                "Нет сохранённых индикаторов",
+                "Запусти проверку установленных приложений во вкладке «Сканер»."
+            )
+        } else {
+            appFindings.forEach { finding -> page.addView(appFindingCard(finding)) }
+        }
+        page.addView(space(8))
+        page.addView(text(
+            "Индикатор — повод проверить приложение, а не подтверждённое обнаружение вируса.",
+            10.5f, UI_MUTED
+        ))
+    }
+
+    private fun buildMore(page: LinearLayout) {
+        buildHeader(page, "Инструменты и настройки")
+        page.addView(space(21))
+        page.addView(text("ДОПОЛНИТЕЛЬНО", 10f, UI_ACCENT, true))
+        page.addView(space(5))
+        page.addView(text("Инструменты защиты", 24f, UI_TEXT, true))
+        page.addView(space(14))
+
+        addQuickAction(
+            page, "⌘", "Device Guard",
+            "Блокировка экрана, USB-отладка и патч безопасности"
+        ) { showTab(TAB_DEVICE) }
+
+        addQuickAction(
+            page, "◷", "История событий",
+            "Результаты проверок и действия с файлами"
+        ) { showTab(TAB_HISTORY) }
+
+        addQuickAction(
+            page, "▣", "Карантин",
+            "Управление сохранёнными копиями файлов"
+        ) { showTab(TAB_QUARANTINE) }
+
+        addQuickAction(
+            page, "✧", "Shield Intelligence",
+            "Статус движка правил, ML и базы сигнатур"
+        ) { showTab(TAB_INTELLIGENCE) }
+
+        page.addView(space(12))
+        sectionHeading(page, "Разрешения Android", "Настройки")
+        page.addView(messageCard(
+            "Доступ к общей памяти",
+            if (hasAllFilesAccess()) {
+                "Специальный доступ выдан. Доступны пользовательские папки общей памяти."
+            } else {
+                "Специальный доступ не выдан. Отдельные файлы и выбранная папка по-прежнему доступны."
+            }
+        ))
+        page.addView(actionButton(
+            if (hasAllFilesAccess()) "Настроить доступ к файлам" else "Предоставить доступ к файлам",
+            false
+        ) { openAllFilesAccessSettings() }, fullWidth())
+        page.addView(space(8))
+        page.addView(actionButton("Открыть настройки безопасности", false) {
+            openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
+        }, fullWidth())
+        page.addView(space(14))
+        page.addView(text("Shield Protect 1.6 · Локальная обработка", 10.5f, UI_MUTED))
+    }
+
+    private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(
+            text(title, 17f, UI_TEXT, true),
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        if (subtitle.isNotBlank()) {
+            row.addView(text(subtitle, 10.5f, UI_MUTED))
+        }
+        page.addView(row)
+        page.addView(space(9))
+    }
+
+    private fun addQuickAction(
+        page: LinearLayout,
+        glyph: String,
+        title: String,
+        description: String,
+        onClick: () -> Unit
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), dp(12), dp(12), dp(12))
+            background = rounded(UI_SURFACE, UI_BORDER, 17)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        val icon = TextView(this).apply {
+            text = glyph
+            gravity = Gravity.CENTER
+            textSize = 21f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(UI_ACCENT)
+            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 13)
+        }
+        row.addView(icon, LinearLayout.LayoutParams(dp(43), dp(43)))
+
+        val labels = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(6), 0)
+        }
+        labels.addView(text(title, 13f, UI_TEXT, true))
+        labels.addView(space(3))
+        labels.addView(text(description, 10.5f, UI_MUTED))
+        row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(text("›", 22f, UI_MUTED, true))
+
+        page.addView(row, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            bottomMargin = dp(8)
+        })
+    }
+
+    private fun appFindingCard(finding: AppFinding): LinearLayout {
+        val box = card()
+        val level = when {
+            finding.score >= 8 -> "ВЫСОКИЙ ИНДИКАТОР"
+            finding.score >= 4 -> "ТРЕБУЕТ ПРОВЕРКИ"
+            else -> "НИЗКИЙ ИНДИКАТОР"
+        }
+        val levelColor = when {
+            finding.score >= 8 -> 0xFFFFB0A6.toInt()
+            finding.score >= 4 -> 0xFFFFD18B.toInt()
+            else -> UI_ACCENT
+        }
+        box.addView(text(level, 10f, levelColor, true))
+        box.addView(space(5))
+        box.addView(text(finding.label, 14f, UI_TEXT, true))
+        box.addView(space(4))
+        box.addView(text(finding.packageName, 10f, UI_MUTED))
+        box.addView(space(7))
+        finding.reasons.forEach { reason ->
+            box.addView(text("•  $reason", 11.5f, UI_MUTED))
+            box.addView(space(3))
+        }
+        box.addView(smallButton("Открыть настройки приложения") {
+            try {
+                startActivity(Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + finding.packageName)
+                ))
+            } catch (_: Exception) {
+                AlertDialog.Builder(this)
+                    .setMessage("Не удалось открыть настройки этого приложения.")
+                    .setPositiveButton("ОК", null)
+                    .show()
+            }
+        }, fullWidth())
+        return box
+    }
+
     private fun setAutoScanEnabled(enabled: Boolean) {
         if (enabled) {
             ScanScheduler.enable(this)
