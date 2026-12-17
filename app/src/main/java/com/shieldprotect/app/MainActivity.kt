@@ -290,56 +290,224 @@ class MainActivity : Activity() {
     private fun buildScanner(page: LinearLayout) {
         buildHeader(page, "Сканирование и анализ")
         page.addView(space(15))
+
         page.addView(text("Проверка устройства", 18f, Color.WHITE, true))
         page.addView(space(7))
         page.addView(messageCard(
             "Установленные приложения",
-            "Проверяются пользовательские приложения, запрошенные чувствительные разрешения, специальные службы, режим отладки и источник установки."
+            "Проверяются сочетания рискованных функций. Обычные разрешения камеры, микрофона, контактов или неизвестный магазин сами по себе не считаются угрозой."
         ))
         page.addView(actionButton(
-            if (isBusy) "Проверка выполняется…" else "⌕   Запустить проверку приложений",
+            if (isBusy) "Проверка выполняется…" else "⌕   Проверить установленные приложения",
             true
         ) { startInstalledScan() }, fullWidth())
-        page.addView(space(16))
-        page.addView(text("Проверка APK", 18f, Color.WHITE, true))
+
+        page.addView(space(17))
+        page.addView(text("Проверить выбранный файл", 18f, Color.WHITE, true))
         page.addView(space(7))
         page.addView(messageCard(
-            "Перед установкой",
-            "Выбери APK. Shield Protect рассчитает SHA-256, проверит подпись, разрешения, службы и другие доступные признаки. Файл не будет установлен."
+            "Выбрать и проверить файл",
+            "Выбери APK, PDF, архив, изображение или другой файл через системный проводник. Shield Protect определит формат, размер и SHA-256. Для APK дополнительно проверит разрешения, службы и подпись. Файл не запускается и не устанавливается."
         ))
-        page.addView(actionButton("▣   Выбрать APK-файл", false) {
-            chooseApk()
+        page.addView(actionButton("▣   Выбрать и проверить файл", false) {
+            chooseFile()
         }, fullWidth())
+
+        page.addView(space(17))
+        buildRealtimeSection(page)
 
         if (isBusy) {
             page.addView(space(12))
             page.addView(progressCard("Выполняется локальная проверка…"))
         }
 
-        appFindings.let { findings ->
-            if (checkedAppCount > 0) {
-                page.addView(space(16))
-                page.addView(text("Результат проверки приложений", 17f, Color.WHITE, true))
-                page.addView(space(7))
+        if (checkedAppCount > 0) {
+            page.addView(space(16))
+            page.addView(text("Результат проверки приложений", 17f, Color.WHITE, true))
+            page.addView(space(7))
+            page.addView(messageCard(
+                "Проверено: $checkedAppCount · серьёзных индикаторов: ${appFindings.size}",
+                "Проверка специально не отмечает Telegram, VK, TikTok и другие обычные приложения только за набор распространённых разрешений. Любой сигнал требует ручной проверки."
+            ))
+            appFindings.forEach { page.addView(appFindingCard(it)) }
+            if (appFindings.isEmpty()) {
                 page.addView(messageCard(
-                    "Проверено: $checkedAppCount · замечаний: ${findings.size}",
-                    "Замечания — это поводы проверить приложение вручную. Они не подтверждают заражение."
+                    "Сильных индикаторов не найдено",
+                    "Это не гарантия чистоты устройства: сканер не имеет полной базы сигнатур и не видит закрытые данные других приложений."
                 ))
-                findings.forEach { page.addView(appFindingCard(it)) }
-                if (findings.isEmpty()) {
-                    page.addView(messageCard(
-                        "Совпадений нет",
-                        "В ограниченном наборе проверок замечаний не найдено. Это не гарантия чистоты устройства."
-                    ))
-                }
             }
         }
 
-        lastApkReport?.let { report ->
+        lastFileReport?.let { report ->
             page.addView(space(16))
-            page.addView(text("Последний анализ APK", 17f, Color.WHITE, true))
+            page.addView(text("Последний анализ файла", 17f, Color.WHITE, true))
             page.addView(space(7))
-            page.addView(apkReportCard(report, pendingApkFile?.exists() == true))
+            page.addView(selectedFileReportCard(report, pendingSelectedFile?.exists() == true))
+        }
+    }
+
+    private fun buildRealtimeSection(page: LinearLayout) {
+        val selectedUri = preferences.getString(KEY_MONITOR_URI, null)
+        val active = preferences.getBoolean(KEY_MONITOR_ACTIVE, false)
+        page.addView(text("Защита в реальном времени", 18f, Color.WHITE, true))
+        page.addView(space(7))
+        page.addView(messageCard(
+            if (active) "Мониторинг включён" else "Мониторинг выключен",
+            when {
+                selectedUri == null -> "Сначала выбери папку, например «Загрузки». Приложение получит доступ только к выбранной папке."
+                active -> "Shield Protect отслеживает новые APK в выбранной папке и проверяет их локально. Для работы Android показывает постоянное уведомление."
+                else -> "Папка выбрана. Включи мониторинг, чтобы проверять новые APK в этой папке."
+            }
+        ))
+        page.addView(actionButton("▤   Выбрать папку для мониторинга", false) {
+            chooseMonitorFolder()
+        }, fullWidth())
+        page.addView(space(7))
+        page.addView(actionButton(
+            if (active) "Остановить мониторинг" else "Включить мониторинг",
+            active
+        ) {
+            if (active) stopMonitoring() else startMonitoring()
+        }, fullWidth())
+        page.addView(space(5))
+        page.addView(text(
+            "Проверяются новые APK в корне выбранной папки, а не все файлы телефона. Уведомление говорит о подозрительных сочетаниях признаков, а не о подтверждённом вирусе. Для надёжной работы на Huawei может потребоваться разрешить фоновую работу приложения.",
+            10.5f, 0xFF9FB5CB.toInt()
+        ))
+    }
+
+    private fun buildDeviceSecurity(page: LinearLayout) {
+        buildHeader(page, "Базовая защита устройства")
+        page.addView(space(15))
+        page.addView(messageCard(
+            "Проверка настроек безопасности",
+            "Shield Protect проверяет несколько доступных системных настроек и локальные признаки Root. Это аудит конфигурации, а не гарантия защиты от взлома или эксплойтов."
+        ))
+
+        val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        val secureLock = keyguard.isDeviceSecure
+        deviceStatusCard(
+            page,
+            "Блокировка экрана",
+            if (secureLock) "Защищена PIN-кодом, паролем или биометрией" else "Не обнаружен защищённый способ блокировки",
+            secureLock
+        )
+
+        val adbEnabled = try {
+            Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        } catch (_: Exception) { false }
+        deviceStatusCard(
+            page,
+            "Отладка USB",
+            if (adbEnabled) "Включена. Отключи её, если не используешь разработку через USB." else "Отключена",
+            !adbEnabled
+        )
+
+        val developerOptions = try {
+            Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+        } catch (_: Exception) { false }
+        deviceStatusCard(
+            page,
+            "Параметры разработчика",
+            if (developerOptions) "Включены. Проверь, нужны ли они сейчас." else "Отключены",
+            !developerOptions
+        )
+
+        val patch = Build.VERSION.SECURITY_PATCH ?: ""
+        val patchAge = securityPatchAgeDays(patch)
+        val patchText = when {
+            patch.isBlank() -> "Система не сообщила дату патча безопасности"
+            patchAge == null -> "Последний патч: $patch"
+            patchAge > 365 -> "Последний патч: $patch · дата старше года"
+            else -> "Последний патч: $patch"
+        }
+        deviceStatusCard(
+            page,
+            "Обновление безопасности Android",
+            patchText,
+            patchAge != null && patchAge <= 365
+        )
+
+        val rootPaths = listOf(
+            "/system/bin/su",
+            "/system/xbin/su",
+            "/sbin/su",
+            "/system/app/Superuser.apk",
+            "/data/adb/magisk"
+        )
+        val foundRootPaths = rootPaths.filter { File(it).exists() }
+        val testKeys = Build.TAGS?.contains("test-keys", ignoreCase = true) == true
+        val rootHint = foundRootPaths.isNotEmpty() || testKeys
+        deviceStatusCard(
+            page,
+            "Признаки Root / изменённой системы",
+            when {
+                foundRootPaths.isNotEmpty() -> "Найдены системные пути, которые могут быть связаны с Root: ${foundRootPaths.joinToString()}"
+                testKeys -> "Сборка помечена test-keys. Это может встречаться на тестовых или изменённых прошивках."
+                else -> "Простые признаки Root не найдены. Это не доказывает, что устройство не рутировано."
+            },
+            !rootHint
+        )
+
+        page.addView(space(8))
+        page.addView(text("Полезные настройки", 17f, Color.WHITE, true))
+        page.addView(space(7))
+        page.addView(actionButton("Открыть настройки безопасности", false) {
+            openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
+        }, fullWidth())
+        page.addView(space(7))
+        page.addView(actionButton("Открыть параметры разработчика", false) {
+            openSystemSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+        }, fullWidth())
+
+        page.addView(space(10))
+        page.addView(messageCard(
+            "Рекомендации",
+            "Используй блокировку экрана, устанавливай обновления EMUI/Android, держи USB-отладку выключенной без необходимости и устанавливай приложения из источников, которым доверяешь. Не выдавай специальные возможности и права администратора неизвестным приложениям."
+        ))
+    }
+
+    private fun deviceStatusCard(page: LinearLayout, title: String, detail: String, okay: Boolean) {
+        val box = card()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(text(title, 13f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+        val badge = TextView(this).apply {
+            text = if (okay) "НОРМА" else "ПРОВЕРИТЬ"
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (okay) 0xFF8EE6C7.toInt() else 0xFFFFC078.toInt())
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = rounded(
+                if (okay) 0xFF12352F.toInt() else 0xFF46331C.toInt(),
+                if (okay) 0xFF1F6859.toInt() else 0xFF805A2A.toInt(),
+                20
+            )
+        }
+        header.addView(badge)
+        box.addView(header)
+        box.addView(space(6))
+        box.addView(text(detail, 11.5f, 0xFFB8C9DC.toInt()))
+        page.addView(box)
+    }
+
+    private fun securityPatchAgeDays(value: String): Long? {
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(value) ?: return null
+            (System.currentTimeMillis() - parsed.time) / 86_400_000L
+        } catch (_: Exception) { null }
+    }
+
+    private fun openSystemSettings(action: String) {
+        try {
+            startActivity(Intent(action))
+        } catch (_: Exception) {
+            AlertDialog.Builder(this)
+                .setMessage("Эти настройки недоступны на текущей прошивке. Открой их вручную в настройках телефона.")
+                .setPositiveButton("ОК", null)
+                .show()
         }
     }
 
