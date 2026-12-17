@@ -122,9 +122,8 @@ class MainActivity : Activity() {
     private fun buildAppShell() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFF07172B.toInt())
+            setBackgroundColor(UI_BACKGROUND)
         }
-
         contentHost = FrameLayout(this)
         root.addView(contentHost, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
@@ -133,25 +132,36 @@ class MainActivity : Activity() {
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(6), dp(6), dp(6), dp(8))
-            background = rounded(0xFF091D32.toInt(), 0xFF173650.toInt(), 0)
+            setPadding(dp(9), dp(8), dp(9), dp(8))
+            background = GradientDrawable().apply {
+                setColor(UI_NAV)
+                cornerRadii = floatArrayOf(
+                    dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+                setStroke(dp(1), UI_BORDER)
+            }
         }
 
-        val buttons = linkedMapOf<String, Button>()
-        listOf(
-            TAB_HOME to "⌂\nГлавная",
+        val destinations = listOf(
+            TAB_HOME to "◈\nОбзор",
             TAB_SCANNER to "⌕\nСканер",
-            TAB_QUARANTINE to "▣\nКарантин",
-            TAB_HISTORY to "◷\nИстория",
-            TAB_DEVICE to "⚙\nУстройство"
-        ).forEach { (tab, label) ->
+            TAB_INTELLIGENCE to "✧\nAI",
+            TAB_QUARANTINE to "▣\nФайлы",
+            TAB_MORE to "•••\nЕщё"
+        )
+        val buttons = linkedMapOf<String, Button>()
+        destinations.forEach { (tab, label) ->
             val button = Button(this).apply {
                 text = label
                 isAllCaps = false
-                textSize = 9.5f
+                textSize = 10f
+                typeface = Typeface.DEFAULT_BOLD
                 minHeight = dp(54)
                 minWidth = 0
-                setPadding(dp(2), dp(3), dp(2), dp(3))
+                setPadding(dp(1), dp(2), dp(1), dp(2))
+                setTextColor(UI_MUTED)
+                background = rounded(Color.TRANSPARENT, Color.TRANSPARENT, 15)
                 setOnClickListener { showTab(tab) }
             }
             buttons[tab] = button
@@ -169,15 +179,15 @@ class MainActivity : Activity() {
     private fun showTab(tab: String) {
         currentTab = tab
         contentHost.removeAllViews()
-
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
-            setBackgroundColor(0xFF07172B.toInt())
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            setBackgroundColor(UI_BACKGROUND)
         }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(17), dp(18), dp(17), dp(25))
+            setPadding(dp(18), dp(17), dp(18), dp(30))
         }
         scroll.addView(page)
         contentHost.addView(scroll)
@@ -185,24 +195,32 @@ class MainActivity : Activity() {
         when (tab) {
             TAB_HOME -> buildHome(page)
             TAB_SCANNER -> buildScanner(page)
+            TAB_INTELLIGENCE -> buildIntelligence(page)
             TAB_QUARANTINE -> buildQuarantine(page)
             TAB_HISTORY -> buildHistory(page)
             TAB_DEVICE -> buildDeviceSecurity(page)
+            TAB_MORE -> buildMore(page)
         }
         updateNavigation()
     }
 
+    private fun navigationDestination(tab: String): String = when (tab) {
+        TAB_HISTORY, TAB_DEVICE, TAB_MORE -> TAB_MORE
+        else -> tab
+    }
+
     private fun updateNavigation() {
+        val selectedTab = navigationDestination(currentTab)
         navButtons.forEach { (tab, button) ->
-            val selected = tab == currentTab
-            button.setTextColor(if (selected) Color.WHITE else 0xFF8DA8C2.toInt())
+            val selected = tab == selectedTab
+            button.setTextColor(if (selected) UI_TEXT else UI_MUTED)
             button.background = rounded(
-                if (selected) 0xFF155184.toInt() else 0x00000000,
-                if (selected) 0xFF3B9BD6.toInt() else 0x00000000,
-                12
+                if (selected) UI_NAV_SELECTED else Color.TRANSPARENT,
+                if (selected) UI_ACCENT_STROKE else Color.TRANSPARENT,
+                15
             )
             button.isEnabled = !isBusy
-            button.alpha = if (isBusy && !selected) 0.65f else 1f
+            button.alpha = if (isBusy && !selected) 0.58f else 1f
         }
     }
 
@@ -211,168 +229,225 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val logoFrame = FrameLayout(this).apply {
+            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 15)
+        }
         val logo = ImageView(this).apply {
             setImageResource(R.mipmap.ic_launcher)
             scaleType = ImageView.ScaleType.CENTER_CROP
-            contentDescription = "Значок Shield Protect"
+            contentDescription = "Shield Protect"
         }
-        header.addView(logo, LinearLayout.LayoutParams(dp(54), dp(54)))
+        logoFrame.addView(logo, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER))
+        header.addView(logoFrame, LinearLayout.LayoutParams(dp(48), dp(48)))
+
         val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
         }
-        titles.addView(text("Shield Protect", 21f, Color.WHITE, true))
-        titles.addView(text(subtitle, 12f, 0xFFA8BCD3.toInt()))
+        titles.addView(text("SHIELD PROTECT", 14f, UI_TEXT, true))
+        titles.addView(text(subtitle, 11f, UI_MUTED))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+
         val version = TextView(this).apply {
-            text = "1.5"
-            textSize = 11f
+            text = "v1.6"
+            textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF82DCC0.toInt())
-            setPadding(dp(9), dp(6), dp(9), dp(6))
-            background = rounded(0xFF12352F.toInt(), 0xFF1F6859.toInt(), 25)
+            setTextColor(UI_ACCENT)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 24)
         }
         header.addView(version)
         page.addView(header)
     }
 
     private fun buildHome(page: LinearLayout) {
-        buildHeader(page, "Личный центр безопасности")
-        page.addView(space(18))
+        buildHeader(page, "Персональная безопасность")
+        page.addView(space(22))
+        page.addView(text("ТВОЁ УСТРОЙСТВО", 10f, UI_ACCENT, true))
+        page.addView(space(5))
+        page.addView(text("Всё под контролем.", 25f, UI_TEXT, true))
+        page.addView(space(13))
+
+        val autoEnabled = preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)
+        val realtimeEnabled = preferences.getBoolean(KEY_MONITOR_ACTIVE, false)
+        val protectionReady = autoEnabled || realtimeEnabled
 
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(19), dp(18), dp(19))
+            setPadding(dp(19), dp(19), dp(19), dp(18))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF0D3A68.toInt(), 0xFF102746.toInt(), 0xFF0D203A.toInt())
+                intArrayOf(0xFF174B76.toInt(), 0xFF103453.toInt(), 0xFF10263E.toInt())
             ).apply {
-                cornerRadius = dp(21).toFloat()
-                setStroke(dp(1), 0xFF27669A.toInt())
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), 0xFF2D6D9A.toInt())
             }
         }
-        hero.addView(text("ВАШ ЛОКАЛЬНЫЙ ЩИТ", 10f, 0xFF8EE6C7.toInt(), true))
-        hero.addView(space(9))
-        hero.addView(text("Безопасность начинается с проверки", 20f, Color.WHITE, true))
-        hero.addView(space(8))
-        hero.addView(text(
-            "Проверяй файлы перед открытием, отслеживай новые APK в выбранной папке и проверяй базовые настройки защиты телефона.",
-            13f, 0xFFD0DFEF.toInt()
+        val heroTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val shield = TextView(this).apply {
+            text = "✓"
+            gravity = Gravity.CENTER
+            textSize = 27f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = rounded(0xFF176B79.toInt(), 0xFF56CBD3.toInt(), 22)
+        }
+        heroTop.addView(shield, LinearLayout.LayoutParams(dp(52), dp(52)))
+        val heroStatus = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        heroStatus.addView(text(
+            if (protectionReady) "ЗАЩИТА АКТИВНА" else "ЗАЩИТА ГОТОВА К НАСТРОЙКЕ",
+            10f, 0xFF8FE5DB.toInt(), true
         ))
-        hero.addView(space(13))
-        hero.addView(text("🔒  Анализ выполняется на устройстве", 12f, 0xFFBDEBDD.toInt()))
+        heroStatus.addView(space(4))
+        heroStatus.addView(text(
+            when {
+                autoEnabled && realtimeEnabled -> "Автосканирование и мониторинг включены"
+                autoEnabled -> "Плановые проверки включены"
+                realtimeEnabled -> "Мониторинг выбранной папки включён"
+                else -> "Включи автоматические проверки"
+            },
+            13f, Color.WHITE, true
+        ))
+        heroTop.addView(heroStatus, LinearLayout.LayoutParams(0, -2, 1f))
+        hero.addView(heroTop)
+        hero.addView(space(16))
+        hero.addView(text(
+            "Локальная проверка приложений и файлов. Результаты остаются на устройстве.",
+            12f, 0xFFD4E5F4.toInt()
+        ))
+        hero.addView(space(15))
+        val heroActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        heroActions.addView(
+            actionButton("Начать проверку", true) { startInstalledScan() },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) }
+        )
+        heroActions.addView(
+            actionButton("Выбрать файл", false) {
+                showTab(TAB_SCANNER)
+                chooseFile()
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) }
+        )
+        hero.addView(heroActions)
         page.addView(hero)
 
-        page.addView(space(16))
+        page.addView(space(19))
+        sectionHeading(page, "Сводка", "Последние данные")
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val checked = statCard("ПРИЛОЖЕНИЙ", if (checkedAppCount == 0) "—" else checkedAppCount.toString(), "Последняя проверка")
-        val persistedFindings = preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS, 0)
-        val currentFindings = if (appFindings.isNotEmpty()) appFindings.size else persistedFindings
-        val flagged = statCard("НА ПРОВЕРКУ", if (checkedAppCount == 0) "—" else currentFindings.toString(), "Не диагноз вируса")
-        stats.addView(checked.first, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        stats.addView(flagged.first, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
+        val checked = statCard(
+            "ПРИЛОЖЕНИЙ",
+            if (checkedAppCount == 0) "—" else checkedAppCount.toString(),
+            "Проверено"
+        )
+        val flaggedValue = if (appFindings.isNotEmpty()) appFindings.size
+        else preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS, 0)
+        val flagged = statCard(
+            "ИНДИКАТОРОВ",
+            if (checkedAppCount == 0) "—" else flaggedValue.toString(),
+            "Не диагноз вируса"
+        )
+        stats.addView(checked.first, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        stats.addView(flagged.first, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
         page.addView(stats)
 
-        page.addView(space(12))
+        page.addView(space(19))
+        sectionHeading(page, "Быстрый доступ", "Основные инструменты")
+        addQuickAction(page, "⌕", "Сканер", "Приложения и любые выбранные файлы") {
+            showTab(TAB_SCANNER)
+        }
+        addQuickAction(page, "✧", "Shield Intelligence", "Причины обнаружения и состояние движка") {
+            showTab(TAB_INTELLIGENCE)
+        }
+        addQuickAction(page, "▣", "Файлы и карантин", "Доступ к памяти, проверка APK и изоляция копий") {
+            showTab(TAB_QUARANTINE)
+        }
+
+        page.addView(space(10))
         buildAutoScanPanel(page)
-        page.addView(space(12))
-        buildIntelligencePanel(page)
         page.addView(space(10))
         buildStorageAccessPanel(page)
-
-        page.addView(space(18))
-        page.addView(text("Быстрый доступ", 18f, Color.WHITE, true))
-        page.addView(space(9))
-        page.addView(actionButton("⌕   Проверить установленные приложения", true) {
-            showTab(TAB_SCANNER)
-            startInstalledScan()
-        }, fullWidth())
-        page.addView(space(8))
-        page.addView(actionButton("▣   Проверить выбранный файл", false) {
-            showTab(TAB_SCANNER)
-            chooseFile()
-        }, fullWidth())
-
-        page.addView(space(14))
+        page.addView(space(12))
+        val lastEntry = historyEntries().firstOrNull()
         page.addView(messageCard(
-            "Последняя проверка",
-            historyEntries().firstOrNull()?.let { "${it.title}\n${it.outcome}\n${it.details}" }
-                ?: "Проверок пока нет. Результаты будут сохраняться здесь и в разделе «История»."
-        ))
-
-        page.addView(space(5))
-        page.addView(messageCard(
-            "Что умеет защита",
-            "Проверка выбранных файлов и APK, мониторинг новых APK в выбранной папке, закрытый карантин, история и аудит настроек безопасности устройства."
+            "ПОСЛЕДНЕЕ СОБЫТИЕ",
+            if (lastEntry == null) "Проверок пока нет. Запусти сканирование, чтобы заполнить журнал."
+            else "${lastEntry.title}\n${lastEntry.outcome}\n${formatDate(lastEntry.time)}"
         ))
         page.addView(space(5))
-        page.addView(messageCard(
-            "Честные ограничения",
-            "Мониторинг папки не охватывает весь телефон. База подтверждённых вирусных хешей пока не подключена, эвристики не подтверждают заражение, а аудит настроек не блокирует эксплойты. Системную защиту Android/EMUI нужно оставить включённой."
+        page.addView(text(
+            "Shield Protect — дополнительный инструмент. Он не заменяет встроенную защиту Android/EMUI и не гарантирует обнаружение всех угроз.",
+            10.5f, UI_MUTED
         ))
     }
 
     private fun buildScanner(page: LinearLayout) {
-        buildHeader(page, "Сканирование и анализ")
+        buildHeader(page, "Проверка приложений и файлов")
+        page.addView(space(21))
+        page.addView(text("СКАНИРОВАНИЕ", 10f, UI_ACCENT, true))
+        page.addView(space(5))
+        page.addView(text("Найди то, что требует внимания.", 23f, UI_TEXT, true))
+        page.addView(space(7))
+        page.addView(text(
+            "Проверка выполняется локально. Файлы не запускаются и не устанавливаются.",
+            12f, UI_MUTED
+        ))
+        page.addView(space(16))
+
+        actionPanel(
+            page, "01", "Установленные приложения",
+            "Проверка сочетаний специальных возможностей, прав администратора и установки APK.",
+            "Запустить сканирование", true
+        ) { startInstalledScan() }
+
+        actionPanel(
+            page, "02", "Выбранный файл",
+            "Выбери APK, PDF, архив, изображение или другой файл. Проверим формат, размер и SHA-256.",
+            "Выбрать файл", false
+        ) { chooseFile() }
+
+        actionPanel(
+            page, "03", "Общая память телефона",
+            if (hasAllFilesAccess()) "Доступ выдан. Можно найти доступные APK в пользовательских папках."
+            else "Для автоматического поиска APK можно выдать специальный доступ Android. Это необязательно.",
+            if (hasAllFilesAccess()) "Сканировать общую память" else "Настроить доступ",
+            false
+        ) {
+            if (hasAllFilesAccess()) {
+                ScanScheduler.scanSharedStorageNow(this)
+                saveHistory("Файлы", "Сканирование общей памяти", "Поставлено в очередь", "")
+                showQueuedScanDialog()
+            } else openAllFilesAccessSettings()
+        }
+
         page.addView(space(15))
+        sectionHeading(page, "Автоматическая защита", "Настройки мониторинга")
         buildAutoScanPanel(page)
-        page.addView(space(9))
-        buildIntelligencePanel(page)
-        page.addView(space(9))
-        buildStorageAccessPanel(page)
-        page.addView(space(14))
-
-        page.addView(text("Проверка устройства", 18f, Color.WHITE, true))
-        page.addView(space(7))
-        page.addView(messageCard(
-            "Установленные приложения",
-            "Проверяются сочетания рискованных функций. Обычные разрешения камеры, микрофона, контактов или неизвестный магазин сами по себе не считаются угрозой."
-        ))
-        page.addView(actionButton(
-            if (isBusy) "Проверка выполняется…" else "⌕   Проверить установленные приложения",
-            true
-        ) { startInstalledScan() }, fullWidth())
-
-        page.addView(space(17))
-        page.addView(text("Проверить выбранный файл", 18f, Color.WHITE, true))
-        page.addView(space(7))
-        page.addView(messageCard(
-            "Выбрать и проверить файл",
-            "Выбери APK, PDF, архив, изображение или другой файл через системный проводник. Shield Protect определит формат, размер и SHA-256. Для APK дополнительно проверит разрешения, службы и подпись. Файл не запускается и не устанавливается."
-        ))
-        page.addView(actionButton("▣   Выбрать и проверить файл", false) {
-            chooseFile()
-        }, fullWidth())
-
-        page.addView(space(17))
+        page.addView(space(10))
         buildRealtimeSection(page)
 
         if (isBusy) {
             page.addView(space(12))
-            page.addView(progressCard("Выполняется локальная проверка…"))
+            page.addView(progressCard("Проверка выполняется…"))
         }
-
         if (checkedAppCount > 0) {
             page.addView(space(16))
-            page.addView(text("Результат проверки приложений", 17f, Color.WHITE, true))
-            page.addView(space(7))
-            page.addView(messageCard(
-                "Проверено: $checkedAppCount · серьёзных индикаторов: ${appFindings.size}",
-                "Проверка специально не отмечает Telegram, VK, TikTok и другие обычные приложения только за набор распространённых разрешений. Любой сигнал требует ручной проверки."
-            ))
-            appFindings.forEach { page.addView(appFindingCard(it)) }
+            sectionHeading(page, "Результат проверки", "Приложений: $checkedAppCount")
             if (appFindings.isEmpty()) {
                 page.addView(messageCard(
                     "Сильных индикаторов не найдено",
-                    "Это не гарантия чистоты устройства: сканер не имеет полной базы сигнатур и не видит закрытые данные других приложений."
+                    "Это не подтверждает абсолютную безопасность: сканер не анализирует закрытые данные и поведение процессов."
                 ))
-            }
+            } else appFindings.forEach { page.addView(appFindingCard(it)) }
         }
-
         lastFileReport?.let { report ->
             page.addView(space(16))
-            page.addView(text("Последний анализ файла", 17f, Color.WHITE, true))
-            page.addView(space(7))
+            sectionHeading(page, "Последний файл", report.detectedType)
             page.addView(selectedFileReportCard(report, pendingSelectedFile?.exists() == true))
         }
     }
@@ -632,41 +707,37 @@ class MainActivity : Activity() {
     }
 
     private fun buildDeviceSecurity(page: LinearLayout) {
-        buildHeader(page, "Базовая защита устройства")
-        page.addView(space(15))
-        page.addView(messageCard(
-            "Проверка настроек безопасности",
-            "Shield Protect проверяет несколько доступных системных настроек и локальные признаки Root. Это аудит конфигурации, а не гарантия защиты от взлома или эксплойтов."
+        buildHeader(page, "Device Guard")
+        page.addView(space(21))
+        page.addView(text("ЗАЩИТА УСТРОЙСТВА", 10f, UI_ACCENT, true))
+        page.addView(space(5))
+        page.addView(text("Проверь настройки безопасности.", 23f, UI_TEXT, true))
+        page.addView(space(7))
+        page.addView(text(
+            "Это аудит доступных системных настроек и простых признаков Root, а не защита от любого взлома.",
+            12f, UI_MUTED
         ))
+        page.addView(space(15))
 
         val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         val secureLock = keyguard.isDeviceSecure
-        deviceStatusCard(
-            page,
-            "Блокировка экрана",
-            if (secureLock) "Защищена PIN-кодом, паролем или биометрией" else "Не обнаружен защищённый способ блокировки",
-            secureLock
-        )
+        deviceStatusCard(page, "Блокировка экрана",
+            if (secureLock) "Установлена защищённая блокировка" else "Защищённая блокировка не обнаружена",
+            secureLock)
 
         val adbEnabled = try {
             Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
         } catch (_: Exception) { false }
-        deviceStatusCard(
-            page,
-            "Отладка USB",
-            if (adbEnabled) "Включена. Отключи её, если не используешь разработку через USB." else "Отключена",
-            !adbEnabled
-        )
+        deviceStatusCard(page, "USB-отладка",
+            if (adbEnabled) "Включена. Отключи, если не используешь разработку через USB." else "Отключена",
+            !adbEnabled)
 
         val developerOptions = try {
             Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
         } catch (_: Exception) { false }
-        deviceStatusCard(
-            page,
-            "Параметры разработчика",
+        deviceStatusCard(page, "Параметры разработчика",
             if (developerOptions) "Включены. Проверь, нужны ли они сейчас." else "Отключены",
-            !developerOptions
-        )
+            !developerOptions)
 
         val patch = Build.VERSION.SECURITY_PATCH ?: ""
         val patchAge = securityPatchAgeDays(patch)
@@ -676,49 +747,36 @@ class MainActivity : Activity() {
             patchAge > 365 -> "Последний патч: $patch · дата старше года"
             else -> "Последний патч: $patch"
         }
-        deviceStatusCard(
-            page,
-            "Обновление безопасности Android",
-            patchText,
-            patchAge != null && patchAge <= 365
-        )
+        deviceStatusCard(page, "Патч безопасности Android", patchText,
+            patchAge != null && patchAge <= 365)
 
         val rootPaths = listOf(
-            "/system/bin/su",
-            "/system/xbin/su",
-            "/sbin/su",
-            "/system/app/Superuser.apk",
-            "/data/adb/magisk"
+            "/system/bin/su", "/system/xbin/su", "/sbin/su",
+            "/system/app/Superuser.apk", "/data/adb/magisk"
         )
         val foundRootPaths = rootPaths.filter { File(it).exists() }
         val testKeys = Build.TAGS?.contains("test-keys", ignoreCase = true) == true
         val rootHint = foundRootPaths.isNotEmpty() || testKeys
-        deviceStatusCard(
-            page,
-            "Признаки Root / изменённой системы",
+        deviceStatusCard(page, "Целостность системы",
             when {
-                foundRootPaths.isNotEmpty() -> "Найдены системные пути, которые могут быть связаны с Root: ${foundRootPaths.joinToString()}"
-                testKeys -> "Сборка помечена test-keys. Это может встречаться на тестовых или изменённых прошивках."
-                else -> "Простые признаки Root не найдены. Это не доказывает, что устройство не рутировано."
-            },
-            !rootHint
-        )
+                foundRootPaths.isNotEmpty() -> "Есть простые признаки изменения системы. Требуется дополнительная проверка."
+                testKeys -> "Система помечена test-keys; это не является окончательным доказательством Root."
+                else -> "Простые признаки Root не найдены. Это не гарантирует отсутствие Root."
+            }, !rootHint)
 
-        page.addView(space(8))
-        page.addView(text("Полезные настройки", 17f, Color.WHITE, true))
-        page.addView(space(7))
+        page.addView(space(13))
+        sectionHeading(page, "Действия", "Системные настройки")
         page.addView(actionButton("Открыть настройки безопасности", false) {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
-        page.addView(space(7))
+        page.addView(space(8))
         page.addView(actionButton("Открыть параметры разработчика", false) {
             openSystemSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
         }, fullWidth())
-
-        page.addView(space(10))
+        page.addView(space(12))
         page.addView(messageCard(
-            "Рекомендации",
-            "Используй блокировку экрана, устанавливай обновления EMUI/Android, держи USB-отладку выключенной без необходимости и устанавливай приложения из источников, которым доверяешь. Не выдавай специальные возможности и права администратора неизвестным приложениям."
+            "РЕКОМЕНДАЦИИ",
+            "Используй блокировку экрана, устанавливай обновления EMUI/Android, держи USB-отладку выключенной без необходимости и не выдавай специальные возможности неизвестным приложениям."
         ))
     }
 
@@ -767,39 +825,62 @@ class MainActivity : Activity() {
     }
 
     private fun buildQuarantine(page: LinearLayout) {
-        buildHeader(page, "Изолированные файлы")
-        page.addView(space(15))
-        page.addView(messageCard(
-            "Как работает карантин",
-            "Карантин хранит выбранные файлы в закрытой внутренней папке Shield Protect. Исходный файл не удаляется. Это локальное хранение копии, а не системная изоляция: карантин не отключает уже установленное приложение."
+        buildHeader(page, "Файлы и изоляция")
+        page.addView(space(21))
+        page.addView(text("ХРАНИЛИЩЕ", 10f, UI_ACCENT, true))
+        page.addView(space(5))
+        page.addView(text("Карантин", 25f, UI_TEXT, true))
+        page.addView(space(6))
+        page.addView(text(
+            "Копии помещённых файлов хранятся в закрытом каталоге Shield Protect.",
+            12f, UI_MUTED
         ))
+        page.addView(space(14))
+
         val entries = quarantineEntries()
-        page.addView(text("Файлов в карантине: ${entries.size}", 18f, Color.WHITE, true))
-        page.addView(space(8))
-        if (entries.isEmpty()) {
-            page.addView(messageCard(
-                "Карантин пуст",
-                "После проверки любого файла можно выбрать «Поместить копию в карантин»."
-            ))
-        } else {
-            entries.forEach { entry -> page.addView(quarantineCard(entry)) }
+        val summary = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(17), dp(15), dp(17), dp(15))
+            background = rounded(UI_SURFACE, UI_BORDER, 18)
         }
+        summary.addView(text("ФАЙЛОВ В КАРАНТИНЕ", 10f, UI_MUTED, true),
+            LinearLayout.LayoutParams(0, -2, 1f))
+        summary.addView(text(entries.size.toString(), 25f, UI_TEXT, true))
+        page.addView(summary)
+
+        page.addView(space(12))
+        if (entries.isEmpty()) {
+            emptyState(page, "▣", "Пока всё чисто",
+                "Когда файл будет помещён в карантин, его копия появится здесь.")
+        } else entries.forEach { entry -> page.addView(quarantineCard(entry)) }
+
+        page.addView(space(9))
+        page.addView(messageCard(
+            "ВАЖНО",
+            "Карантин хранит копию во внутренней папке приложения. Он не удаляет исходный файл и не отключает уже установленное приложение."
+        ))
     }
 
     private fun buildHistory(page: LinearLayout) {
-        buildHeader(page, "Локальный журнал проверок")
-        page.addView(space(15))
+        buildHeader(page, "Журнал событий")
+        page.addView(space(21))
+        page.addView(text("АКТИВНОСТЬ", 10f, UI_ACCENT, true))
+        page.addView(space(5))
+        page.addView(text("История проверок", 24f, UI_TEXT, true))
+        page.addView(space(6))
+
         val entries = historyEntries()
-        val top = LinearLayout(this).apply {
+        val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        top.addView(text("Записей: ${entries.size}", 18f, Color.WHITE, true),
+        toolbar.addView(text("${entries.size} из 50 записей", 12f, UI_MUTED),
             LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(smallButton("Очистить историю") {
+        toolbar.addView(smallButton("Очистить") {
             AlertDialog.Builder(this)
                 .setTitle("Очистить историю?")
-                .setMessage("Записи истории на этом устройстве будут удалены. Файлы в карантине не затрагиваются.")
+                .setMessage("Удалятся только записи журнала. Файлы в карантине не затрагиваются.")
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Очистить") { _, _ ->
                     preferences.edit().remove(KEY_HISTORY).apply()
@@ -807,18 +888,13 @@ class MainActivity : Activity() {
                 }
                 .show()
         })
-        page.addView(top)
-        page.addView(space(10))
+        page.addView(toolbar)
+        page.addView(space(12))
         if (entries.isEmpty()) {
-            page.addView(messageCard("История пока пуста", "Результаты сканирования будут появляться здесь."))
-        } else {
-            entries.forEach { page.addView(historyCard(it)) }
-        }
-        page.addView(space(10))
-        page.addView(messageCard(
-            "Конфиденциальность",
-            "История хранится локально в настройках Shield Protect. Она не отправляется в интернет. Удаление приложения Android удалит и эти данные."
-        ))
+            emptyState(page, "◷", "Событий пока нет", "История появится после первых проверок.")
+        } else entries.forEach { page.addView(historyCard(it)) }
+        page.addView(space(8))
+        page.addView(text("История хранится локально и не отправляется на сервер.", 10.5f, UI_MUTED))
     }
 
     private fun startInstalledScan() {
@@ -1711,12 +1787,27 @@ class MainActivity : Activity() {
         val details: String
     )
 
+    private val UI_BACKGROUND = Color.rgb(7, 18, 32)
+    private val UI_NAV = Color.rgb(9, 25, 43)
+    private val UI_SURFACE = Color.rgb(13, 31, 51)
+    private val UI_NAV_SELECTED = Color.rgb(21, 58, 88)
+    private val UI_BUTTON = Color.rgb(19, 47, 72)
+    private val UI_ACCENT_CONTAINER = Color.rgb(17, 58, 84)
+    private val UI_ACCENT_DEEP = Color.rgb(10, 106, 157)
+    private val UI_ACCENT_STROKE = Color.rgb(46, 135, 183)
+    private val UI_BORDER = Color.rgb(30, 58, 82)
+    private val UI_ACCENT = Color.rgb(87, 199, 236)
+    private val UI_TEXT = Color.rgb(239, 246, 252)
+    private val UI_MUTED = Color.rgb(154, 177, 198)
+
     companion object {
         private const val TAB_HOME = "home"
         private const val TAB_SCANNER = "scanner"
+        private const val TAB_INTELLIGENCE = "intelligence"
         private const val TAB_QUARANTINE = "quarantine"
         private const val TAB_HISTORY = "history"
         private const val TAB_DEVICE = "device"
+        private const val TAB_MORE = "more"
         private const val PREFS_NAME = "shield_local_data"
         private const val KEY_HISTORY = "history_json"
         private const val KEY_QUARANTINE = "quarantine_json"
