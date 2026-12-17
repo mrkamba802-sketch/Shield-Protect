@@ -240,7 +240,7 @@ class MainActivity : Activity() {
         hero.addView(text("Безопасность начинается с проверки", 20f, Color.WHITE, true))
         hero.addView(space(8))
         hero.addView(text(
-            "Проверь приложения, изучи APK перед установкой и сохраняй подозрительные файлы в закрытый карантин.",
+            "Проверяй файлы перед открытием, отслеживай новые APK в выбранной папке и проверяй базовые настройки защиты телефона.",
             13f, 0xFFD0DFEF.toInt()
         ))
         hero.addView(space(13))
@@ -263,9 +263,9 @@ class MainActivity : Activity() {
             startInstalledScan()
         }, fullWidth())
         page.addView(space(8))
-        page.addView(actionButton("▣   Выбрать APK для анализа", false) {
+        page.addView(actionButton("▣   Проверить выбранный файл", false) {
             showTab(TAB_SCANNER)
-            chooseApk()
+            chooseFile()
         }, fullWidth())
 
         page.addView(space(14))
@@ -278,12 +278,12 @@ class MainActivity : Activity() {
         page.addView(space(5))
         page.addView(messageCard(
             "Что умеет защита",
-            "Локальный анализ разрешений и компонентов APK, оценка сочетаний рискованных функций, сверка с локальным списком SHA-256, карантин выбранных APK и журнал проверок."
+            "Проверка выбранных файлов и APK, мониторинг новых APK в выбранной папке, закрытый карантин, история и аудит настроек безопасности устройства."
         ))
         page.addView(space(5))
         page.addView(messageCard(
             "Честные ограничения",
-            "Это дополнительный сканер, а не замена системной защиты. Он не может читать закрытые данные других приложений или гарантировать обнаружение всех угроз. Не удаляй приложение только из-за одного индикатора."
+            "Мониторинг папки не охватывает весь телефон. База подтверждённых вирусных хешей пока не подключена, эвристики не подтверждают заражение, а аудит настроек не блокирует эксплойты. Системную защиту Android/EMUI нужно оставить включённой."
         ))
     }
 
@@ -1124,46 +1124,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun quarantinePendingApk() {
-        val source = pendingApkFile
-        val report = lastApkReport
-        if (source == null || !source.exists() || report == null) {
-            showTab(TAB_QUARANTINE)
-            return
-        }
-        try {
-            val dir = quarantineDirectory()
-            if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("Не удалось создать папку карантина")
-            val id = UUID.randomUUID().toString()
-            val stored = File(dir, "$id.apk")
-            source.copyTo(stored, overwrite = false)
-            val entries = quarantineEntries().toMutableList()
-            entries.add(0, QuarantineEntry(
-                id = id,
-                originalName = report.label + ".apk",
-                packageName = report.packageName,
-                sha256 = report.sha256,
-                createdAt = System.currentTimeMillis()
-            ))
-            writeQuarantineEntries(entries)
-            source.delete()
-            pendingApkFile = null
-            saveHistory("Карантин", report.label, "Копия сохранена в закрытой папке приложения", report.sha256)
-            AlertDialog.Builder(this)
-                .setTitle("Копия помещена в карантин")
-                .setMessage("APK сохранён в закрытой папке Shield Protect. Исходный файл не удалён. Это действие не отключает уже установленное приложение.")
-                .setPositiveButton("Открыть карантин") { _, _ -> showTab(TAB_QUARANTINE) }
-                .setNegativeButton("Готово") { _, _ -> showTab(TAB_SCANNER) }
-                .show()
-        } catch (e: Exception) {
-            AlertDialog.Builder(this)
-                .setTitle("Не удалось поместить в карантин")
-                .setMessage(e.message ?: "Ошибка копирования.")
-                .setPositiveButton("ОК", null)
-                .show()
-        }
-    }
-
     private fun quarantineDirectory(): File = File(filesDir, "quarantine")
 
     private fun quarantineFile(entry: QuarantineEntry): File {
@@ -1499,6 +1459,7 @@ class MainActivity : Activity() {
 
     private data class FileReport(
         val label: String,
+        val fileName: String,
         val packageName: String,
         val version: String,
         val sha256: String,
