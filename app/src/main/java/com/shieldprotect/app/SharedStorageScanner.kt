@@ -124,7 +124,8 @@ object SharedStorageScanner {
                         packageManager = packageManager,
                         info = parsed,
                         fileName = child.name,
-                        fileLastModified = child.lastModified()
+                        fileLastModified = child.lastModified(),
+                        mlModel = PermissionMlModel.get(context)
                     )?.let { suspicious.add(it) }
                 } catch (_: SecurityException) {
                     unreadable++
