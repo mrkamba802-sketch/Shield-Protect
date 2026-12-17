@@ -35,6 +35,9 @@ class PermissionMlModel private constructor(
     val validationF1Percent: Int?
 ) {
 
+    val featureCount: Int
+        get() = featureNames.size
+
     fun predict(requestedPermissions: Collection<String>?): PermissionMlPrediction? {
         if (requestedPermissions.isNullOrEmpty()) return null
 
