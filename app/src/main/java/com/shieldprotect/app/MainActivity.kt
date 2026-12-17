@@ -1,7 +1,9 @@
 package com.shieldprotect.app
 
 import android.app.Activity
+import android.Manifest
 import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
@@ -11,6 +13,9 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -39,12 +44,14 @@ class MainActivity : Activity() {
     private lateinit var navButtons: Map<String, Button>
     private var currentTab = TAB_HOME
     private var isBusy = false
-    private var pendingApkFile: File? = null
+    private var pendingSelectedFile: File? = null
+    private var pendingSelectedFileName: String = "selected-file"
+    private var pendingMonitoringStart = false
     private var pendingExportFile: File? = null
 
     private var appFindings: List<AppFinding> = emptyList()
     private var checkedAppCount = 0
-    private var lastApkReport: ApkReport? = null
+    private var lastFileReport: FileReport? = null
 
     private val sensitivePermissions = linkedMapOf(
         "android.permission.READ_SMS" to "Чтение SMS",
@@ -92,7 +99,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        pendingApkFile?.delete()
+        pendingSelectedFile?.delete()
         super.onDestroy()
     }
 
@@ -119,12 +126,13 @@ class MainActivity : Activity() {
             TAB_HOME to "⌂\nГлавная",
             TAB_SCANNER to "⌕\nСканер",
             TAB_QUARANTINE to "▣\nКарантин",
-            TAB_HISTORY to "◷\nИстория"
+            TAB_HISTORY to "◷\nИстория",
+            TAB_DEVICE to "⚙\nУстройство"
         ).forEach { (tab, label) ->
             val button = Button(this).apply {
                 text = label
                 isAllCaps = false
-                textSize = 10.5f
+                textSize = 9.5f
                 minHeight = dp(54)
                 minWidth = 0
                 setPadding(dp(2), dp(3), dp(2), dp(3))
@@ -163,6 +171,7 @@ class MainActivity : Activity() {
             TAB_SCANNER -> buildScanner(page)
             TAB_QUARANTINE -> buildQuarantine(page)
             TAB_HISTORY -> buildHistory(page)
+            TAB_DEVICE -> buildDeviceSecurity(page)
         }
         updateNavigation()
     }
@@ -200,7 +209,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 12f, 0xFFA8BCD3.toInt()))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.2"
+            text = "1.3"
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(0xFF82DCC0.toInt())
