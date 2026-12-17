@@ -614,68 +614,138 @@ class MainActivity : Activity() {
     }
 
     private fun evaluateInstalledApp(info: PackageInfo, app: ApplicationInfo): AppFinding? {
-        val reasons = mutableListOf<String>()
         val requested = info.requestedPermissions?.toSet() ?: emptySet()
-        val sensitive = requested.mapNotNull { sensitivePermissions[it] }.distinct()
         val services = info.services ?: emptyArray()
 
-        if (sensitive.isNotEmpty()) reasons.add("Чувствительные разрешения: " + sensitive.joinToString(", "))
-        val accessibility = services.any { it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE" }
-        val deviceAdmin = services.any { it.permission == "android.permission.BIND_DEVICE_ADMIN" }
-        if (accessibility) reasons.add("Объявлена служба специальных возможностей")
-        if (deviceAdmin) reasons.add("Объявлена служба администратора устройства")
-        if ((app.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) reasons.add("Режим отладки включён")
-        if ((app.flags and ApplicationInfo.FLAG_TEST_ONLY) != 0) reasons.add("Приложение помечено как тестовое")
-
-        var installer: String? = null
-        try {
-            val source = packageManager.getInstallSourceInfo(app.packageName)
-            installer = source.installingPackageName ?: source.initiatingPackageName
-        } catch (_: Exception) { }
-
-        if (installer.isNullOrBlank()) {
-            reasons.add("Источник установки не определён")
-        } else if (installer !in trustedInstallers) {
-            reasons.add("Источник установки не входит в список известных магазинов")
+        val accessibility = services.any {
+            it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE"
         }
+        val deviceAdmin = services.any {
+            it.permission == "android.permission.BIND_DEVICE_ADMIN"
+        }
+        val overlay = "android.permission.SYSTEM_ALERT_WINDOW" in requested
+        val canInstallPackages = "android.permission.REQUEST_INSTALL_PACKAGES" in requested
+        val smsGroup = "android.permission.READ_SMS" in requested &&
+            "android.permission.SEND_SMS" in requested
+        val debuggable = (app.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
-        val comboRisk = accessibility &&
-            "android.permission.SYSTEM_ALERT_WINDOW" in requested &&
-            "android.permission.REQUEST_INSTALL_PACKAGES" in requested
-
+        val reasons = mutableListOf<String>()
         var score = 0
-        if (sensitive.isNotEmpty()) score += 1 + sensitive.size / 3
-        if (accessibility) score += 3
-        if (deviceAdmin) score += 3
-        if (comboRisk) {
-            score += 3
+
+        // Normal permissions and an unknown installer are not threats by themselves.
+        // Alert only on unusual combinations or development builds.
+        if (accessibility && overlay && canInstallPackages) {
             reasons.add("Сочетание специальных возможностей, наложения окон и установки APK")
+            score += 9
         }
-        if ((app.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) score += 2
-        if ((app.flags and ApplicationInfo.FLAG_TEST_ONLY) != 0) score += 1
-        if (installer.isNullOrBlank() || installer !in trustedInstallers) score += 1
+        if (accessibility && smsGroup && canInstallPackages) {
+            reasons.add("Сочетание доступа к SMS, специальных возможностей и установки APK")
+            score += 9
+        }
+        if (deviceAdmin && overlay && canInstallPackages) {
+            reasons.add("Сочетание прав администратора, наложения окон и установки APK")
+            score += 8
+        }
+        if (debuggable) {
+            reasons.add("Приложение собрано в режиме отладки")
+            score += 2
+        }
+
         if (reasons.isEmpty()) return null
 
-        val label = try { packageManager.getApplicationLabel(app).toString() } catch (_: Exception) {
+        val label = try {
+            packageManager.getApplicationLabel(app).toString()
+        } catch (_: Exception) {
             app.packageName
         }
         return AppFinding(label, app.packageName, reasons, score)
     }
 
-    private fun chooseApk() {
+    private fun chooseFile() {
         if (isBusy) return
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/vnd.android.package-archive"
+            type = "*/*"
         }
+        startActivityForResult(intent, REQUEST_FILE)
+    }
+
+    private fun chooseMonitorFolder() {
+        if (isBusy) return
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        startActivityForResult(intent, REQUEST_FOLDER)
+    }
+
+    private fun startMonitoring() {
+        val treeUri = preferences.getString(KEY_MONITOR_URI, null)
+        if (treeUri.isNullOrBlank()) {
+            AlertDialog.Builder(this)
+                .setTitle("Сначала выбери папку")
+                .setMessage("Выбери папку, например «Загрузки». Мониторинг получит доступ только к ней.")
+                .setPositiveButton("Выбрать") { _, _ -> chooseMonitorFolder() }
+                .setNegativeButton("Отмена", null)
+                .show()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingMonitoringStart = true
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            return
+        }
+        enableMonitoringService(treeUri)
+    }
+
+    private fun enableMonitoringService(treeUri: String) {
         try {
-            startActivityForResult(intent, REQUEST_APK)
-        } catch (_: Exception) {
-            val fallback = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
+            val serviceIntent = Intent(this, RealtimeProtectionService::class.java).apply {
+                action = RealtimeProtectionService.ACTION_START
+                putExtra(RealtimeProtectionService.EXTRA_TREE_URI, treeUri)
             }
-            startActivityForResult(fallback, REQUEST_APK)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent)
+            else startService(serviceIntent)
+            preferences.edit().putBoolean(KEY_MONITOR_ACTIVE, true).apply()
+            saveHistory("Защита", "Мониторинг папки", "Включён", "Проверка новых APK в выбранной папке")
+            showTab(TAB_SCANNER)
+        } catch (e: Exception) {
+            preferences.edit().putBoolean(KEY_MONITOR_ACTIVE, false).apply()
+            AlertDialog.Builder(this)
+                .setTitle("Не удалось включить мониторинг")
+                .setMessage(e.message ?: "Android не разрешил запустить фоновую защиту. Попробуй включить её из открытого приложения.")
+                .setPositiveButton("ОК", null)
+                .show()
+            showTab(TAB_SCANNER)
+        }
+    }
+
+    private fun stopMonitoring() {
+        stopService(Intent(this, RealtimeProtectionService::class.java))
+        preferences.edit().putBoolean(KEY_MONITOR_ACTIVE, false).apply()
+        saveHistory("Защита", "Мониторинг папки", "Остановлен", "")
+        showTab(TAB_SCANNER)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS && pendingMonitoringStart) {
+            pendingMonitoringStart = false
+            val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            val uri = preferences.getString(KEY_MONITOR_URI, null)
+            if (granted && !uri.isNullOrBlank()) {
+                enableMonitoringService(uri)
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Уведомления не разрешены")
+                    .setMessage("Без разрешения Android может не показывать предупреждения о новых подозрительных APK. Разреши уведомления в настройках приложения и повтори запуск.")
+                    .setPositiveButton("ОК", null)
+                    .show()
+            }
         }
     }
 
@@ -685,8 +755,24 @@ class MainActivity : Activity() {
         if (resultCode != RESULT_OK || data?.data == null) return
         val uri = data.data!!
         when (requestCode) {
-            REQUEST_APK -> inspectApk(uri)
+            REQUEST_FILE -> inspectSelectedFile(uri)
             REQUEST_EXPORT -> exportQuarantinedFile(uri)
+            REQUEST_FOLDER -> {
+                val readFlag = data.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION
+                try {
+                    contentResolver.takePersistableUriPermission(uri, readFlag)
+                } catch (_: Exception) { }
+                preferences.edit()
+                    .putString(KEY_MONITOR_URI, uri.toString())
+                    .putBoolean(KEY_MONITOR_ACTIVE, false)
+                    .apply()
+                AlertDialog.Builder(this)
+                    .setTitle("Папка выбрана")
+                    .setMessage("Теперь можно включить мониторинг новых APK в выбранной папке. Уже находящиеся там файлы не будут автоматически перепроверяться.")
+                    .setPositiveButton("Включить мониторинг") { _, _ -> startMonitoring() }
+                    .setNegativeButton("Позже") { _, _ -> showTab(TAB_SCANNER) }
+                    .show()
+            }
         }
     }
 
