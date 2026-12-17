@@ -302,6 +302,8 @@ class MainActivity : Activity() {
         buildHeader(page, "Сканирование и анализ")
         page.addView(space(15))
         buildAutoScanPanel(page)
+        page.addView(space(9))
+        buildIntelligencePanel(page)
         page.addView(space(14))
 
         page.addView(text("Проверка устройства", 18f, Color.WHITE, true))
@@ -438,6 +440,7 @@ class MainActivity : Activity() {
     private fun setAutoScanEnabled(enabled: Boolean) {
         if (enabled) {
             ScanScheduler.enable(this)
+            ScanScheduler.runNow(this)
             preferences.edit().putBoolean(KEY_AUTO_SCAN_ENABLED, true).apply()
             if (Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
