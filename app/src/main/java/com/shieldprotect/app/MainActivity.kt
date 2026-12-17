@@ -3,6 +3,7 @@ package com.shieldprotect.app
 import android.app.Activity
 import android.Manifest
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.app.KeyguardManager
 import android.content.Intent
 import android.content.SharedPreferences
@@ -100,8 +101,9 @@ class MainActivity : Activity() {
         }
         window.statusBarColor = Color.rgb(5, 16, 31)
         window.navigationBarColor = Color.rgb(5, 16, 31)
+        ensureNotificationChannels()
         buildAppShell()
-        maybePromptAllFilesAccess()
+        maybePromptNotificationPermission()
     }
 
     override fun onResume() {
@@ -249,7 +251,7 @@ class MainActivity : Activity() {
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
 
         val version = TextView(this).apply {
-            text = "v1.6"
+            text = "v1.7"
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_ACCENT)
@@ -370,6 +372,8 @@ class MainActivity : Activity() {
 
         page.addView(space(10))
         buildAutoScanPanel(page)
+        page.addView(space(10))
+        buildNotificationAccessPanel(page)
         page.addView(space(10))
         buildStorageAccessPanel(page)
         page.addView(space(12))
@@ -575,6 +579,256 @@ class MainActivity : Activity() {
 
     private fun hasAllFilesAccess(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+    }
+
+
+    private fun maybePromptNotificationPermission() {
+        ensureNotificationChannels()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            hasNotificationRuntimePermission() ||
+            preferences.getBoolean(KEY_NOTIFICATION_PROMPT_SHOWN, false)
+        ) {
+            maybePromptAllFilesAccess()
+            return
+        }
+
+        preferences.edit().putBoolean(KEY_NOTIFICATION_PROMPT_SHOWN, true).apply()
+        window.decorView.post {
+            if (isFinishing || isDestroyed) {
+                maybePromptAllFilesAccess()
+                return@post
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Включить уведомления Shield Protect?")
+                .setMessage(
+                    "Уведомления нужны, чтобы сообщать о новых подозрительных APK, найденных во время автоматических проверок и мониторинга выбранной папки. Проверки остаются локальными. Разрешение можно изменить позже в настройках Android."
+                )
+                .setPositiveButton("Продолжить") { _, _ ->
+                    requestNotificationAccess(REQUEST_APP_NOTIFICATIONS)
+                }
+                .setNegativeButton("Позже") { _, _ ->
+                    maybePromptAllFilesAccess()
+                }
+                .setOnCancelListener {
+                    maybePromptAllFilesAccess()
+                }
+                .show()
+        }
+    }
+
+    private fun ensureNotificationChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+        manager.createNotificationChannels(
+            listOf(
+                android.app.NotificationChannel(
+                    RealtimeProtectionService.CHANNEL_ID,
+                    "Мониторинг выбранной папки",
+                    android.app.NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Постоянный статус мониторинга выбранной пользователем папки"
+                    setShowBadge(false)
+                },
+                android.app.NotificationChannel(
+                    ScheduledSecurityScanWorker.CHANNEL_ID,
+                    "Автоматические проверки",
+                    android.app.NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Предупреждения о новых рискованных признаках в установленных приложениях"
+                },
+                android.app.NotificationChannel(
+                    SharedStorageScanWorker.CHANNEL_ID,
+                    "Проверка общей памяти",
+                    android.app.NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Предупреждения о новых рискованных признаках в APK из общей памяти"
+                }
+            )
+        )
+    }
+
+    private fun hasNotificationRuntimePermission(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun disabledNotificationChannels(): List<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptyList()
+        val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val channels = listOf(
+            RealtimeProtectionService.CHANNEL_ID to "Мониторинг папки",
+            ScheduledSecurityScanWorker.CHANNEL_ID to "Автоматические проверки",
+            SharedStorageScanWorker.CHANNEL_ID to "Проверка общей памяти"
+        )
+        return channels.filter { (id, _) ->
+            manager.getNotificationChannel(id)?.importance ==
+                android.app.NotificationManager.IMPORTANCE_NONE
+        }.map { it.second }
+    }
+
+    private fun canDeliverNotifications(): Boolean {
+        if (!hasNotificationRuntimePermission()) return false
+        val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+        return manager.areNotificationsEnabled() && disabledNotificationChannels().isEmpty()
+    }
+
+    private fun buildNotificationAccessPanel(page: LinearLayout) {
+        val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val runtimeAllowed = hasNotificationRuntimePermission()
+        val appAllowed = manager.areNotificationsEnabled()
+        val blockedChannels = disabledNotificationChannels()
+        val ready = runtimeAllowed && appAllowed && blockedChannels.isEmpty()
+
+        val details = when {
+            !runtimeAllowed ->
+                "Android ещё не разрешил приложению отправлять уведомления. Нажми кнопку ниже, чтобы запросить разрешение."
+            !appAllowed ->
+                "Уведомления Shield Protect отключены в настройках Android. Включи их для приложения."
+            blockedChannels.isNotEmpty() ->
+                "Отключены каналы: ${blockedChannels.joinToString(", ")}. Включи нужные категории в настройках уведомлений."
+            else ->
+                "Уведомления разрешены. Предупреждения появляются при новых рискованных признаках во время включённых автопроверок или мониторинга."
+        }
+
+        val box = card()
+        box.addView(text("Уведомления", 15f, UI_TEXT, true))
+        box.addView(space(5))
+        box.addView(text(
+            if (ready) "РАЗРЕШЕНЫ" else "ТРЕБУЮТ НАСТРОЙКИ",
+            9.5f,
+            if (ready) 0xFF8FE5DB.toInt() else 0xFFFFC078.toInt(),
+            true
+        ))
+        box.addView(space(6))
+        box.addView(text(details, 11.5f, UI_MUTED))
+        box.addView(space(10))
+        box.addView(actionButton(
+            when {
+                !runtimeAllowed -> "Разрешить уведомления"
+                !ready -> "Открыть настройки уведомлений"
+                else -> "Настроить уведомления"
+            },
+            !ready
+        ) {
+            if (!runtimeAllowed) requestNotificationAccess(REQUEST_APP_NOTIFICATIONS)
+            else openNotificationSettings()
+        }, fullWidth())
+        box.addView(space(6))
+        box.addView(smallButton("Отправить тестовое уведомление") {
+            sendTestNotification()
+        }, fullWidth())
+        page.addView(box)
+    }
+
+    private fun requestNotificationAccess(requestCode: Int) {
+        ensureNotificationChannels()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasNotificationRuntimePermission()
+        ) {
+            val alreadyRequested = preferences.getBoolean(KEY_NOTIFICATION_PERMISSION_REQUESTED, false)
+            val shouldExplain = shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+
+            if (alreadyRequested && !shouldExplain) {
+                openNotificationSettings()
+                return
+            }
+
+            preferences.edit().putBoolean(KEY_NOTIFICATION_PERMISSION_REQUESTED, true).apply()
+            if (shouldExplain) {
+                AlertDialog.Builder(this)
+                    .setTitle("Уведомления отключены")
+                    .setMessage("Разреши Shield Protect отправлять предупреждения. Ты сможешь отключить уведомления в любой момент в настройках Android.")
+                    .setPositiveButton("Запросить разрешение") { _, _ ->
+                        requestPermissions(
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            requestCode
+                        )
+                    }
+                    .setNegativeButton("Настройки") { _, _ ->
+                        openNotificationSettings()
+                    }
+                    .show()
+            } else {
+                requestPermissions(
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    requestCode
+                )
+            }
+            return
+        }
+
+        openNotificationSettings()
+    }
+
+    private fun openNotificationSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (_: Exception) {
+                AlertDialog.Builder(this)
+                    .setMessage("Открой настройки телефона → Приложения → Shield Protect → Уведомления и включи разрешение.")
+                    .setPositiveButton("ОК", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun sendTestNotification() {
+        if (!canDeliverNotifications()) {
+            if (!hasNotificationRuntimePermission()) {
+                requestNotificationAccess(REQUEST_APP_NOTIFICATIONS)
+            } else {
+                openNotificationSettings()
+            }
+            return
+        }
+
+        try {
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
+            val pending = PendingIntent.getActivity(
+                this,
+                TEST_NOTIFICATION_REQUEST_CODE,
+                Intent(this, MainActivity::class.java),
+                flags
+            )
+            val notification = android.app.Notification.Builder(
+                this,
+                ScheduledSecurityScanWorker.CHANNEL_ID
+            )
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Shield Protect работает")
+                .setContentText("Тестовое уведомление успешно отправлено.")
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .build()
+
+            (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager)
+                .notify(TEST_NOTIFICATION_ID, notification)
+            saveHistory(
+                "Уведомления",
+                "Тест доставки",
+                "Отправлено",
+                "Проверка канала автоматических уведомлений."
+            )
+        } catch (_: Exception) {
+            AlertDialog.Builder(this)
+                .setTitle("Не удалось отправить уведомление")
+                .setMessage("Проверь разрешения и категории уведомлений в настройках Android.")
+                .setPositiveButton("Открыть настройки") { _, _ -> openNotificationSettings() }
+                .setNegativeButton("Закрыть", null)
+                .show()
+        }
     }
 
     private fun maybePromptAllFilesAccess() {
@@ -791,6 +1045,8 @@ class MainActivity : Activity() {
 
         page.addView(space(12))
         sectionHeading(page, "Разрешения Android", "Настройки")
+        buildNotificationAccessPanel(page)
+        page.addView(space(10))
         page.addView(messageCard(
             "Доступ к общей памяти",
             if (hasAllFilesAccess()) {
@@ -914,13 +1170,8 @@ class MainActivity : Activity() {
             ScanScheduler.enable(this)
             ScanScheduler.runNow(this)
             preferences.edit().putBoolean(KEY_AUTO_SCAN_ENABLED, true).apply()
-            if (Build.VERSION.SDK_INT >= 33 &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) {
-                requestPermissions(
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    REQUEST_AUTO_SCAN_NOTIFICATIONS
-                )
+            if (!canDeliverNotifications()) {
+                requestNotificationAccess(REQUEST_AUTO_SCAN_NOTIFICATIONS)
             }
         } else {
             ScanScheduler.disable(this)
@@ -1285,6 +1536,10 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_AUTO_SCAN_NOTIFICATIONS) {
             showTab(currentTab)
+        }
+        if (requestCode == REQUEST_APP_NOTIFICATIONS) {
+            showTab(currentTab)
+            maybePromptAllFilesAccess()
         }
         if (requestCode == REQUEST_NOTIFICATIONS && pendingMonitoringStart) {
             pendingMonitoringStart = false
@@ -2045,7 +2300,12 @@ class MainActivity : Activity() {
         private const val KEY_MONITOR_ACTIVE = "monitor_active"
         private const val KEY_AUTO_SCAN_ENABLED = "auto_scan_enabled"
         private const val KEY_FILE_ACCESS_PROMPT_SHOWN = "file_access_prompt_shown"
+        private const val KEY_NOTIFICATION_PROMPT_SHOWN = "notification_prompt_shown"
+        private const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested"
         private const val REQUEST_AUTO_SCAN_NOTIFICATIONS = 2045
+        private const val REQUEST_APP_NOTIFICATIONS = 2046
+        private const val TEST_NOTIFICATION_REQUEST_CODE = 2047
+        private const val TEST_NOTIFICATION_ID = 4399
         private const val REQUEST_FILE = 2041
         private const val REQUEST_EXPORT = 2042
         private const val REQUEST_FOLDER = 2043
