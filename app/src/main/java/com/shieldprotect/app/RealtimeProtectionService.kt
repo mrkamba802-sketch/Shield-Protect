@@ -177,9 +177,10 @@ class RealtimeProtectionService : Service() {
     private fun scanNewApk(uri: Uri, displayName: String) {
         var temp: File? = null
         try {
-            temp = File.createTempFile("shield-realtime-", ".apk", cacheDir)
+            val tempFile = File.createTempFile("shield-realtime-", ".apk", cacheDir)
+            temp = tempFile
             contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(temp).use { output ->
+                FileOutputStream(tempFile).use { output ->
                     val buffer = ByteArray(24 * 1024)
                     var copied = 0L
                     while (true) {
@@ -193,7 +194,7 @@ class RealtimeProtectionService : Service() {
             } ?: return
 
             val info = packageManager.getPackageArchiveInfo(
-                temp.absolutePath,
+                tempFile.absolutePath,
                 PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES
             ) ?: return
 
@@ -223,7 +224,7 @@ class RealtimeProtectionService : Service() {
             if (debuggable) score += 2
             if (testOnly) score += 1
 
-            val hash = sha256(temp)
+            val hash = sha256(tempFile)
             if (hash.uppercase(Locale.ROOT) in KNOWN_BAD_SHA256) score = 100
 
             if (score >= ALERT_SCORE) {
