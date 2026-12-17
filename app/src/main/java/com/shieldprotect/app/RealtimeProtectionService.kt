@@ -224,10 +224,19 @@ class RealtimeProtectionService : Service() {
             if (debuggable) score += 2
             if (testOnly) score += 1
 
+            val mlPrediction = PermissionMlModel.get(this)?.predict(requested)
+            if (mlPrediction?.aboveThreshold == true) {
+                score = maxOf(score, ALERT_SCORE)
+            }
+
             val hash = sha256(tempFile)
             if (hash.uppercase(Locale.ROOT) in KNOWN_BAD_SHA256) score = 100
 
             if (score >= ALERT_SCORE) {
+                val mlDetails = mlPrediction?.let {
+                    "Оценка локальной ML-модели по разрешениям: ${it.scorePercent}/100 " +
+                        "(порог ${it.thresholdPercent}/100). Этот балл не подтверждает наличие вируса. "
+                } ?: "ML-модель не смогла оценить этот APK. "
                 val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
                 val notification = Notification.Builder(this, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_dialog_alert)
@@ -235,8 +244,8 @@ class RealtimeProtectionService : Service() {
                     .setContentText("$displayName: обнаружено несколько рискованных признаков")
                     .setStyle(Notification.BigTextStyle().bigText(
                         "Файл $displayName содержит сочетание функций с повышенным риском. " +
-                            "Это не подтверждённое обнаружение вируса. Не устанавливай файл, " +
-                            "пока не проверишь его источник и назначение."
+                            "Это не подтверждённое обнаружение вируса. " + mlDetails +
+                            "Не устанавливай файл, пока не проверишь его источник и назначение."
                     ))
                     .setAutoCancel(true)
                     .setContentIntent(openAppPendingIntent())
