@@ -254,7 +254,9 @@ class MainActivity : Activity() {
         page.addView(space(16))
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val checked = statCard("ПРИЛОЖЕНИЙ", if (checkedAppCount == 0) "—" else checkedAppCount.toString(), "Последняя проверка")
-        val flagged = statCard("НА ПРОВЕРКУ", if (checkedAppCount == 0) "—" else appFindings.size.toString(), "Не диагноз вируса")
+        val persistedFindings = preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS, 0)
+        val currentFindings = if (appFindings.isNotEmpty()) appFindings.size else persistedFindings
+        val flagged = statCard("НА ПРОВЕРКУ", if (checkedAppCount == 0) "—" else currentFindings.toString(), "Не диагноз вируса")
         stats.addView(checked.first, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
         stats.addView(flagged.first, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
         page.addView(stats)
