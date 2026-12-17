@@ -1,7 +1,9 @@
 package com.shieldprotect.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -13,25 +15,36 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
-    private lateinit var scanButton: Button
-    private lateinit var apkButton: Button
-    private lateinit var progressBar: ProgressBar
-    private lateinit var statusText: TextView
-    private lateinit var totalAppsValue: TextView
-    private lateinit var attentionAppsValue: TextView
-    private lateinit var resultContainer: LinearLayout
+    private lateinit var preferences: SharedPreferences
+    private lateinit var contentHost: FrameLayout
+    private lateinit var navButtons: Map<String, Button>
+    private var currentTab = TAB_HOME
+    private var isBusy = false
+    private var pendingApkFile: File? = null
+    private var pendingExportFile: File? = null
+
+    private var appFindings: List<AppFinding> = emptyList()
+    private var checkedAppCount = 0
+    private var lastApkReport: ApkReport? = null
 
     private val sensitivePermissions = linkedMapOf(
         "android.permission.READ_SMS" to "Чтение SMS",
@@ -50,7 +63,7 @@ class MainActivity : Activity() {
         "android.permission.READ_EXTERNAL_STORAGE" to "Чтение общего хранилища",
         "android.permission.MANAGE_EXTERNAL_STORAGE" to "Управление файлами",
         "android.permission.REQUEST_INSTALL_PACKAGES" to "Установка других APK",
-        "android.permission.SYSTEM_ALERT_WINDOW" to "Окна поверх других приложений"
+        "android.permission.SYSTEM_ALERT_WINDOW" to "Окна поверх приложений"
     )
 
     private val trustedInstallers = setOf(
@@ -63,196 +76,332 @@ class MainActivity : Activity() {
         "com.amazon.venezia"
     )
 
+    /*
+     * Intentionally empty: there is no verified, maintained malware hash feed
+     * bundled with this offline build. Never claim a clean result from this set.
+     * Hash matches become useful once verified indicators are added.
+     */
+    private val knownMaliciousSha256 = emptySet<String>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         window.statusBarColor = Color.rgb(5, 16, 31)
         window.navigationBarColor = Color.rgb(5, 16, 31)
-        buildScreen()
+        buildAppShell()
     }
 
-    private fun buildScreen() {
+    override fun onDestroy() {
+        pendingApkFile?.delete()
+        super.onDestroy()
+    }
+
+    private fun buildAppShell() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF07172B.toInt())
+        }
+
+        contentHost = FrameLayout(this)
+        root.addView(contentHost, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(8))
+            background = rounded(0xFF091D32.toInt(), 0xFF173650.toInt(), 0)
+        }
+
+        val buttons = linkedMapOf<String, Button>()
+        listOf(
+            TAB_HOME to "⌂\nГлавная",
+            TAB_SCANNER to "⌕\nСканер",
+            TAB_QUARANTINE to "▣\nКарантин",
+            TAB_HISTORY to "◷\nИстория"
+        ).forEach { (tab, label) ->
+            val button = Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 10.5f
+                minHeight = dp(54)
+                minWidth = 0
+                setPadding(dp(2), dp(3), dp(2), dp(3))
+                setOnClickListener { showTab(tab) }
+            }
+            buttons[tab] = button
+            nav.addView(button, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+                leftMargin = dp(2)
+                rightMargin = dp(2)
+            })
+        }
+        navButtons = buttons
+        root.addView(nav)
+        setContentView(root)
+        showTab(TAB_HOME)
+    }
+
+    private fun showTab(tab: String) {
+        currentTab = tab
+        contentHost.removeAllViews()
+
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            setBackgroundColor(0xFF07172B.toInt())
             clipToPadding = false
+            setBackgroundColor(0xFF07172B.toInt())
         }
-
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(30))
+            setPadding(dp(17), dp(18), dp(17), dp(25))
         }
         scroll.addView(page)
+        contentHost.addView(scroll)
 
+        when (tab) {
+            TAB_HOME -> buildHome(page)
+            TAB_SCANNER -> buildScanner(page)
+            TAB_QUARANTINE -> buildQuarantine(page)
+            TAB_HISTORY -> buildHistory(page)
+        }
+        updateNavigation()
+    }
+
+    private fun updateNavigation() {
+        navButtons.forEach { (tab, button) ->
+            val selected = tab == currentTab
+            button.setTextColor(if (selected) Color.WHITE else 0xFF8DA8C2.toInt())
+            button.background = rounded(
+                if (selected) 0xFF155184.toInt() else 0x00000000,
+                if (selected) 0xFF3B9BD6.toInt() else 0x00000000,
+                12
+            )
+            button.isEnabled = !isBusy
+            button.alpha = if (isBusy && !selected) 0.65f else 1f
+        }
+    }
+
+    private fun buildHeader(page: LinearLayout, subtitle: String) {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-
         val logo = ImageView(this).apply {
             setImageResource(R.mipmap.ic_launcher)
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = "Значок Shield Protect"
         }
-        header.addView(logo, LinearLayout.LayoutParams(dp(64), dp(64)))
-
-        val titleColumn = LinearLayout(this).apply {
+        header.addView(logo, LinearLayout.LayoutParams(dp(54), dp(54)))
+        val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(13), 0, 0, 0)
+            setPadding(dp(12), 0, 0, 0)
         }
-        titleColumn.addView(text("Shield Protect", 23f, Color.WHITE, true))
-        titleColumn.addView(text("Личный центр безопасности", 13f, 0xFFA8BCD3.toInt()))
-        header.addView(titleColumn, LinearLayout.LayoutParams(0, -2, 1f))
-
-        val versionTag = TextView(this).apply {
-            text = "v1.1"
+        titles.addView(text("Shield Protect", 21f, Color.WHITE, true))
+        titles.addView(text(subtitle, 12f, 0xFFA8BCD3.toInt()))
+        header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+        val version = TextView(this).apply {
+            text = "1.2"
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(0xFF82DCC0.toInt())
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(0xFF12352F.toInt(), 0xFF1F6859.toInt(), 30)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            background = rounded(0xFF12352F.toInt(), 0xFF1F6859.toInt(), 25)
         }
-        header.addView(versionTag)
+        header.addView(version)
         page.addView(header)
+    }
 
-        page.addView(space(20))
+    private fun buildHome(page: LinearLayout) {
+        buildHeader(page, "Личный центр безопасности")
+        page.addView(space(18))
+
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(18))
+            setPadding(dp(18), dp(19), dp(18), dp(19))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(0xFF0D3A68.toInt(), 0xFF102746.toInt(), 0xFF0D203A.toInt())
             ).apply {
-                cornerRadius = dp(22).toFloat()
+                cornerRadius = dp(21).toFloat()
                 setStroke(dp(1), 0xFF27669A.toInt())
             }
         }
+        hero.addView(text("ВАШ ЛОКАЛЬНЫЙ ЩИТ", 10f, 0xFF8EE6C7.toInt(), true))
+        hero.addView(space(9))
+        hero.addView(text("Безопасность начинается с проверки", 20f, Color.WHITE, true))
+        hero.addView(space(8))
+        hero.addView(text(
+            "Проверь приложения, изучи APK перед установкой и сохраняй подозрительные файлы в закрытый карантин.",
+            13f, 0xFFD0DFEF.toInt()
+        ))
+        hero.addView(space(13))
+        hero.addView(text("🔒  Анализ выполняется на устройстве", 12f, 0xFFBDEBDD.toInt()))
+        page.addView(hero)
 
-        val heroTop = LinearLayout(this).apply {
+        page.addView(space(16))
+        val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val checked = statCard("ПРИЛОЖЕНИЙ", if (checkedAppCount == 0) "—" else checkedAppCount.toString(), "Последняя проверка")
+        val flagged = statCard("НА ПРОВЕРКУ", if (checkedAppCount == 0) "—" else appFindings.size.toString(), "Не диагноз вируса")
+        stats.addView(checked.first, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        stats.addView(flagged.first, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
+        page.addView(stats)
+
+        page.addView(space(18))
+        page.addView(text("Быстрый доступ", 18f, Color.WHITE, true))
+        page.addView(space(9))
+        page.addView(actionButton("⌕   Проверить установленные приложения", true) {
+            showTab(TAB_SCANNER)
+            startInstalledScan()
+        }, fullWidth())
+        page.addView(space(8))
+        page.addView(actionButton("▣   Выбрать APK для анализа", false) {
+            showTab(TAB_SCANNER)
+            chooseApk()
+        }, fullWidth())
+
+        page.addView(space(14))
+        page.addView(messageCard(
+            "Последняя проверка",
+            historyEntries().firstOrNull()?.let { "${it.title}\n${it.outcome}\n${it.details}" }
+                ?: "Проверок пока нет. Результаты будут сохраняться здесь и в разделе «История»."
+        ))
+
+        page.addView(space(5))
+        page.addView(messageCard(
+            "Что умеет защита",
+            "Локальный анализ разрешений и компонентов APK, оценка сочетаний рискованных функций, сверка с локальным списком SHA-256, карантин выбранных APK и журнал проверок."
+        ))
+        page.addView(space(5))
+        page.addView(messageCard(
+            "Честные ограничения",
+            "Это дополнительный сканер, а не замена системной защиты. Он не может читать закрытые данные других приложений или гарантировать обнаружение всех угроз. Не удаляй приложение только из-за одного индикатора."
+        ))
+    }
+
+    private fun buildScanner(page: LinearLayout) {
+        buildHeader(page, "Сканирование и анализ")
+        page.addView(space(15))
+        page.addView(text("Проверка устройства", 18f, Color.WHITE, true))
+        page.addView(space(7))
+        page.addView(messageCard(
+            "Установленные приложения",
+            "Проверяются пользовательские приложения, запрошенные чувствительные разрешения, специальные службы, режим отладки и источник установки."
+        ))
+        page.addView(actionButton(
+            if (isBusy) "Проверка выполняется…" else "⌕   Запустить проверку приложений",
+            true
+        ) { startInstalledScan() }, fullWidth())
+        page.addView(space(16))
+        page.addView(text("Проверка APK", 18f, Color.WHITE, true))
+        page.addView(space(7))
+        page.addView(messageCard(
+            "Перед установкой",
+            "Выбери APK. Shield Protect рассчитает SHA-256, проверит подпись, разрешения, службы и другие доступные признаки. Файл не будет установлен."
+        ))
+        page.addView(actionButton("▣   Выбрать APK-файл", false) {
+            chooseApk()
+        }, fullWidth())
+
+        if (isBusy) {
+            page.addView(space(12))
+            page.addView(progressCard("Выполняется локальная проверка…"))
+        }
+
+        appFindings.let { findings ->
+            if (checkedAppCount > 0) {
+                page.addView(space(16))
+                page.addView(text("Результат проверки приложений", 17f, Color.WHITE, true))
+                page.addView(space(7))
+                page.addView(messageCard(
+                    "Проверено: $checkedAppCount · замечаний: ${findings.size}",
+                    "Замечания — это поводы проверить приложение вручную. Они не подтверждают заражение."
+                ))
+                findings.forEach { page.addView(appFindingCard(it)) }
+                if (findings.isEmpty()) {
+                    page.addView(messageCard(
+                        "Совпадений нет",
+                        "В ограниченном наборе проверок замечаний не найдено. Это не гарантия чистоты устройства."
+                    ))
+                }
+            }
+        }
+
+        lastApkReport?.let { report ->
+            page.addView(space(16))
+            page.addView(text("Последний анализ APK", 17f, Color.WHITE, true))
+            page.addView(space(7))
+            page.addView(apkReportCard(report, pendingApkFile?.exists() == true))
+        }
+    }
+
+    private fun buildQuarantine(page: LinearLayout) {
+        buildHeader(page, "Изолированные копии APK")
+        page.addView(space(15))
+        page.addView(messageCard(
+            "Как работает карантин",
+            "Карантин хранит копии выбранных APK в закрытой внутренней папке Shield Protect. Исходный файл в загрузках не удаляется. Карантин не отключает уже установленное приложение и не является системной изоляцией."
+        ))
+        val entries = quarantineEntries()
+        page.addView(text("Файлы в карантине: ${entries.size}", 18f, Color.WHITE, true))
+        page.addView(space(8))
+        if (entries.isEmpty()) {
+            page.addView(messageCard(
+                "Карантин пуст",
+                "После анализа APK можно нажать «Поместить копию в карантин»."
+            ))
+        } else {
+            entries.forEach { entry ->
+                page.addView(quarantineCard(entry))
+            }
+        }
+    }
+
+    private fun buildHistory(page: LinearLayout) {
+        buildHeader(page, "Локальный журнал проверок")
+        page.addView(space(15))
+        val entries = historyEntries()
+        val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        heroTop.addView(text("ЛОКАЛЬНЫЙ РЕЖИМ", 11f, 0xFF8EE6C7.toInt(), true),
+        top.addView(text("Записей: ${entries.size}", 18f, Color.WHITE, true),
             LinearLayout.LayoutParams(0, -2, 1f))
-        heroTop.addView(text("🛡️", 26f, Color.WHITE))
-        hero.addView(heroTop)
-        hero.addView(space(12))
-        hero.addView(text("Проверь безопасность устройства", 21f, Color.WHITE, true))
-        hero.addView(space(7))
-        hero.addView(text(
-            "Найди приложения, которым стоит уделить внимание, и проверь APK перед установкой.",
-            14f, 0xFFD0DFEF.toInt()
-        ))
-        hero.addView(space(15))
-        val localPill = TextView(this).apply {
-            text = "🔒  Данные анализа не отправляются в интернет"
-            textSize = 12f
-            setTextColor(0xFFBDEBDD.toInt())
-            setPadding(dp(11), dp(9), dp(11), dp(9))
-            background = rounded(0x332D8D79, 0x664AC7A8, 30)
-        }
-        hero.addView(localPill)
-        page.addView(hero)
-
-        page.addView(space(17))
-        val stats = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        val totalCard = statCard("ПРИЛОЖЕНИЙ", "—", "На устройстве")
-        totalAppsValue = totalCard.second
-        val attentionCard = statCard("ТРЕБУЮТ ПРОВЕРКИ", "—", "Не диагноз вируса")
-        attentionAppsValue = attentionCard.second
-        stats.addView(totalCard.first, LinearLayout.LayoutParams(0, -2, 1f).apply {
-            rightMargin = dp(6)
+        top.addView(smallButton("Очистить историю") {
+            AlertDialog.Builder(this)
+                .setTitle("Очистить историю?")
+                .setMessage("Записи истории на этом устройстве будут удалены. Файлы в карантине не затрагиваются.")
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Очистить") { _, _ ->
+                    preferences.edit().remove(KEY_HISTORY).apply()
+                    showTab(TAB_HISTORY)
+                }
+                .show()
         })
-        stats.addView(attentionCard.first, LinearLayout.LayoutParams(0, -2, 1f).apply {
-            leftMargin = dp(6)
-        })
-        page.addView(stats)
-
-        page.addView(space(22))
-        page.addView(text("Инструменты", 19f, Color.WHITE, true))
+        page.addView(top)
         page.addView(space(10))
-
-        scanButton = actionButton("⌕   Проверить установленные приложения", true) {
-            scanInstalledApps()
+        if (entries.isEmpty()) {
+            page.addView(messageCard("История пока пуста", "Результаты сканирования будут появляться здесь."))
+        } else {
+            entries.forEach { page.addView(historyCard(it)) }
         }
-        page.addView(scanButton, fullWidth())
-        page.addView(space(9))
-
-        apkButton = actionButton("▣   Проверить APK-файл", false) {
-            chooseApk()
-        }
-        page.addView(apkButton, fullWidth())
-
-        page.addView(space(14))
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = true
-            visibility = View.GONE
-            progressTintList = android.content.res.ColorStateList.valueOf(0xFF43B8F4.toInt())
-        }
-        page.addView(progressBar, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(4)
+        page.addView(space(10))
+        page.addView(messageCard(
+            "Конфиденциальность",
+            "История хранится локально в настройках Shield Protect. Она не отправляется в интернет. Удаление приложения Android удалит и эти данные."
         ))
-
-        page.addView(space(12))
-        val status = card()
-        status.addView(text("СОСТОЯНИЕ ПРОВЕРКИ", 10f, 0xFF88A9C9.toInt(), true))
-        status.addView(space(6))
-        statusText = text("Проверка ещё не запускалась", 14f, Color.WHITE, true)
-        status.addView(statusText)
-        page.addView(status)
-
-        page.addView(space(20))
-        page.addView(text("Результаты", 19f, Color.WHITE, true))
-        page.addView(space(9))
-        resultContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        resultContainer.addView(messageCard(
-            "Начни с проверки устройства",
-            "Нажми «Проверить установленные приложения». Shield Protect оценит разрешения и источник установки. Результаты — подсказки для ручной проверки, а не утверждение, что приложение заражено."
-        ))
-        page.addView(resultContainer)
-
-        page.addView(space(18))
-        val privacy = card()
-        privacy.addView(text("ПРИВАТНОСТЬ И ОГРАНИЧЕНИЯ", 10f, 0xFF8EE6C7.toInt(), true))
-        privacy.addView(space(7))
-        privacy.addView(text(
-            "Приложение не запрашивает доступ к интернету. Анализ выполняется на телефоне. Android не разрешает обычным приложениям проверять закрытые данные других приложений, поэтому этот инструмент не заменяет системную защиту и не обещает обнаружить все угрозы.",
-            12f, 0xFFB8C9DC.toInt()
-        ))
-        page.addView(privacy)
-
-        setContentView(scroll)
     }
 
-    private fun statCard(label: String, initial: String, footer: String): Pair<LinearLayout, TextView> {
-        val box = card()
-        box.addView(text(label, 9.5f, 0xFF8FAAC6.toInt(), true))
-        box.addView(space(6))
-        val value = text(initial, 25f, Color.WHITE, true)
-        box.addView(value)
-        box.addView(space(3))
-        box.addView(text(footer, 11f, 0xFF9FB5CB.toInt()))
-        return Pair(box, value)
-    }
-
-    private fun scanInstalledApps() {
+    private fun startInstalledScan() {
+        if (isBusy) return
         setBusy(true)
-        statusText.text = "Проверяю установленные приложения…"
-
-        thread(name = "shield-app-audit") {
+        thread(name = "shield-installed-audit") {
             val findings = mutableListOf<AppFinding>()
-            var total = 0
-
+            var checked = 0
             try {
                 val apps = packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-                total = apps.size
-
                 for (app in apps) {
                     if ((app.flags and ApplicationInfo.FLAG_SYSTEM) != 0) continue
-
+                    checked++
                     val info = try {
                         packageManager.getPackageInfo(
                             app.packageName,
@@ -261,154 +410,83 @@ class MainActivity : Activity() {
                     } catch (_: Exception) {
                         continue
                     }
-
-                    val finding = evaluateApp(info, app)
-                    if (finding != null) findings.add(finding)
+                    evaluateInstalledApp(info, app)?.let { findings.add(it) }
+                }
+                findings.sortByDescending { it.score }
+                runOnUiThread {
+                    appFindings = findings
+                    checkedAppCount = checked
+                    isBusy = false
+                    saveHistory(
+                        "Приложения",
+                        "Проверка установленных приложений",
+                        "Проверено: $checked · замечаний: ${findings.size}",
+                        findings.take(8).joinToString("; ") { it.label + ": " + it.reasons.take(2).joinToString(", ") }
+                    )
+                    showTab(currentTab)
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    statusText.text = "Не удалось получить список приложений"
-                    resultContainer.removeAllViews()
-                    resultContainer.addView(messageCard(
-                        "Ошибка доступа",
-                        e.message ?: "Android не предоставил список приложений. Проверь разрешения и повтори попытку."
-                    ))
-                    setBusy(false)
+                    isBusy = false
+                    saveHistory("Ошибка", "Проверка приложений", "Не завершена", e.message ?: "Неизвестная ошибка")
+                    showTab(currentTab)
                 }
-                return@thread
-            }
-
-            findings.sortByDescending { it.score }
-            runOnUiThread {
-                totalAppsValue.text = total.toString()
-                attentionAppsValue.text = findings.size.toString()
-                statusText.text = "Проверка завершена · просмотрено приложений: " + total
-                resultContainer.removeAllViews()
-
-                if (findings.isEmpty()) {
-                    resultContainer.addView(messageCard(
-                        "В этой проверке нет замечаний",
-                        "Это не является гарантией отсутствия вредоносного ПО. Проверка оценивает только доступные сведения о приложениях."
-                    ))
-                } else {
-                    resultContainer.addView(messageCard(
-                        "Найдено пунктов для проверки: " + findings.size,
-                        "Это не список подтверждённых вирусов. Проверь назначение каждого приложения и его разрешения."
-                    ))
-                    findings.take(25).forEach { finding ->
-                        resultContainer.addView(appFindingCard(finding))
-                    }
-                    if (findings.size > 25) {
-                        resultContainer.addView(messageCard(
-                            "Остальные результаты",
-                            "Ещё " + (findings.size - 25) + " приложений имеют признаки, которые стоит просмотреть."
-                        ))
-                    }
-                }
-                setBusy(false)
             }
         }
+        showTab(currentTab)
     }
 
-    private fun evaluateApp(info: PackageInfo, app: ApplicationInfo): AppFinding? {
+    private fun evaluateInstalledApp(info: PackageInfo, app: ApplicationInfo): AppFinding? {
         val reasons = mutableListOf<String>()
         val requested = info.requestedPermissions?.toSet() ?: emptySet()
         val sensitive = requested.mapNotNull { sensitivePermissions[it] }.distinct()
-
-        if (sensitive.isNotEmpty()) {
-            reasons.add("Чувствительные разрешения: " + sensitive.joinToString(", "))
-        }
-
         val services = info.services ?: emptyArray()
-        if (services.any { it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE" }) {
-            reasons.add("Содержит службу специальных возможностей")
-        }
-        if (services.any { it.permission == "android.permission.BIND_DEVICE_ADMIN" }) {
-            reasons.add("Содержит службу администратора устройства")
-        }
-        if (app.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-            reasons.add("Приложение собрано в режиме отладки")
-        }
-        if (app.flags and ApplicationInfo.FLAG_TEST_ONLY != 0) {
-            reasons.add("Приложение помечено как тестовое")
-        }
 
-        var installerName: String? = null
+        if (sensitive.isNotEmpty()) reasons.add("Чувствительные разрешения: " + sensitive.joinToString(", "))
+        val accessibility = services.any { it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE" }
+        val deviceAdmin = services.any { it.permission == "android.permission.BIND_DEVICE_ADMIN" }
+        if (accessibility) reasons.add("Объявлена служба специальных возможностей")
+        if (deviceAdmin) reasons.add("Объявлена служба администратора устройства")
+        if ((app.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) reasons.add("Режим отладки включён")
+        if ((app.flags and ApplicationInfo.FLAG_TEST_ONLY) != 0) reasons.add("Приложение помечено как тестовое")
+
+        var installer: String? = null
         try {
             val source = packageManager.getInstallSourceInfo(app.packageName)
-            installerName = source.installingPackageName ?: source.initiatingPackageName
-        } catch (_: Exception) {
-            // Some system and restored packages do not expose an installer.
-        }
+            installer = source.installingPackageName ?: source.initiatingPackageName
+        } catch (_: Exception) { }
 
-        if (installerName.isNullOrBlank()) {
+        if (installer.isNullOrBlank()) {
             reasons.add("Источник установки не определён")
-        } else if (installerName !in trustedInstallers) {
-            reasons.add("Установлено не из известного магазина")
+        } else if (installer !in trustedInstallers) {
+            reasons.add("Источник установки не входит в список известных магазинов")
         }
 
-        if (reasons.isEmpty()) return null
+        val comboRisk = accessibility &&
+            "android.permission.SYSTEM_ALERT_WINDOW" in requested &&
+            "android.permission.REQUEST_INSTALL_PACKAGES" in requested
 
         var score = 0
-        if (sensitive.isNotEmpty()) score += 1 + (sensitive.size / 3)
-        if (services.any { it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE" }) score += 3
-        if (services.any { it.permission == "android.permission.BIND_DEVICE_ADMIN" }) score += 3
-        if ("android.permission.REQUEST_INSTALL_PACKAGES" in requested) score += 2
-        if ("android.permission.SYSTEM_ALERT_WINDOW" in requested) score += 2
-        if (app.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) score += 2
-        if (app.flags and ApplicationInfo.FLAG_TEST_ONLY != 0) score += 1
-        if (installerName.isNullOrBlank() || installerName !in trustedInstallers) score += 1
+        if (sensitive.isNotEmpty()) score += 1 + sensitive.size / 3
+        if (accessibility) score += 3
+        if (deviceAdmin) score += 3
+        if (comboRisk) {
+            score += 3
+            reasons.add("Сочетание специальных возможностей, наложения окон и установки APK")
+        }
+        if ((app.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) score += 2
+        if ((app.flags and ApplicationInfo.FLAG_TEST_ONLY) != 0) score += 1
+        if (installer.isNullOrBlank() || installer !in trustedInstallers) score += 1
+        if (reasons.isEmpty()) return null
 
-        val label = try {
-            packageManager.getApplicationLabel(app).toString()
-        } catch (_: Exception) {
+        val label = try { packageManager.getApplicationLabel(app).toString() } catch (_: Exception) {
             app.packageName
         }
         return AppFinding(label, app.packageName, reasons, score)
     }
 
-    private fun appFindingCard(finding: AppFinding): LinearLayout {
-        val box = card()
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val name = text(finding.label, 15f, Color.WHITE, true)
-        header.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
-        val level = TextView(this).apply {
-            text = if (finding.score >= 5) "ПРОВЕРИТЬ" else "ВНИМАНИЕ"
-            textSize = 9f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (finding.score >= 5) 0xFFFFC078.toInt() else 0xFF8CCBFF.toInt())
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            background = rounded(0xFF18324C.toInt(), 0xFF345D7C.toInt(), 20)
-        }
-        header.addView(level)
-        box.addView(header)
-        box.addView(space(5))
-        box.addView(text(finding.packageName, 10.5f, 0xFF8EAAC5.toInt()))
-        box.addView(space(8))
-        finding.reasons.forEach { reason ->
-            box.addView(text("•  " + reason, 12f, 0xFFD2DFEC.toInt()))
-            box.addView(space(3))
-        }
-        box.addView(space(6))
-        val open = smallButton("Открыть настройки приложения") {
-            try {
-                val intent = Intent(
-                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.parse("package:" + finding.packageName)
-                )
-                startActivity(intent)
-            } catch (_: Exception) {
-                statusText.text = "Не удалось открыть настройки приложения"
-            }
-        }
-        box.addView(open, fullWidth())
-        return box
-    }
-
     private fun chooseApk() {
+        if (isBusy) return
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/vnd.android.package-archive"
@@ -427,23 +505,25 @@ class MainActivity : Activity() {
     @Deprecated("Uses the platform document picker for broad Android compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_APK && resultCode == RESULT_OK) {
-            data?.data?.let(::inspectApk)
+        if (resultCode != RESULT_OK || data?.data == null) return
+        val uri = data.data!!
+        when (requestCode) {
+            REQUEST_APK -> inspectApk(uri)
+            REQUEST_EXPORT -> exportQuarantinedFile(uri)
         }
     }
 
     private fun inspectApk(uri: Uri) {
+        if (isBusy) return
         setBusy(true)
-        statusText.text = "Анализирую выбранный APK…"
-
         thread(name = "shield-apk-audit") {
-            var tempFile: File? = null
+            var staging: File? = null
             try {
-                tempFile = File.createTempFile("shield-audit-", ".apk", cacheDir)
+                staging = File.createTempFile("shield-pending-", ".apk", cacheDir)
                 val input = contentResolver.openInputStream(uri)
                     ?: throw IllegalArgumentException("Не удалось открыть выбранный файл")
                 input.use { source ->
-                    FileOutputStream(tempFile).use { output ->
+                    FileOutputStream(staging).use { output ->
                         val buffer = ByteArray(32 * 1024)
                         var total = 0L
                         while (true) {
@@ -456,67 +536,104 @@ class MainActivity : Activity() {
                     }
                 }
 
-                val hash = sha256(tempFile)
-                val parseFlags = PackageManager.GET_PERMISSIONS or
+                val hash = sha256(staging)
+                val flags = PackageManager.GET_PERMISSIONS or
                     PackageManager.GET_SERVICES or
                     PackageManager.GET_ACTIVITIES or
                     PackageManager.GET_RECEIVERS or
                     PackageManager.GET_PROVIDERS or
                     PackageManager.GET_SIGNING_CERTIFICATES
-
-                val parsed = packageManager.getPackageArchiveInfo(tempFile.absolutePath, parseFlags)
+                val parsed = packageManager.getPackageArchiveInfo(staging.absolutePath, flags)
                     ?: throw IllegalArgumentException("Файл не распознан как корректный APK")
 
                 val appInfo = parsed.applicationInfo
                 val label = if (appInfo != null) {
-                    appInfo.sourceDir = tempFile.absolutePath
-                    appInfo.publicSourceDir = tempFile.absolutePath
+                    appInfo.sourceDir = staging.absolutePath
+                    appInfo.publicSourceDir = staging.absolutePath
                     try { appInfo.loadLabel(packageManager).toString() } catch (_: Exception) {
                         parsed.packageName ?: "Без названия"
                     }
                 } else parsed.packageName ?: "Без названия"
 
                 val requested = parsed.requestedPermissions?.toSet() ?: emptySet()
-                val sensitive = requested.mapNotNull { sensitivePermissions[it] }.distinct()
                 val services = parsed.services ?: emptyArray()
-                val hasAccessibility = services.any {
+                val accessibility = services.any {
                     it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE"
                 }
-                val hasAdmin = services.any {
+                val deviceAdmin = services.any {
                     it.permission == "android.permission.BIND_DEVICE_ADMIN"
                 }
+                val overlay = "android.permission.SYSTEM_ALERT_WINDOW" in requested
+                val installPackages = "android.permission.REQUEST_INSTALL_PACKAGES" in requested
+                val sensitive = requested.mapNotNull { sensitivePermissions[it] }.distinct()
+                val exportedCount =
+                    (parsed.activities?.count { it.exported == true } ?: 0) +
+                    (parsed.receivers?.count { it.exported == true } ?: 0) +
+                    (parsed.services?.count { it.exported == true } ?: 0) +
+                    (parsed.providers?.count { it.exported == true } ?: 0)
 
                 val signerDigests = try {
-                    val signingInfo = parsed.signingInfo
-                    val signatures = if (signingInfo == null) emptyArray()
-                    else if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners
-                    else signingInfo.signingCertificateHistory
-                    signatures.map { signature ->
-                        MessageDigest.getInstance("SHA-256")
-                            .digest(signature.toByteArray())
-                            .joinToString("") { byte -> "%02X".format(byte) }
+                    val signing = parsed.signingInfo
+                    val signatures = if (signing == null) emptyArray()
+                    else if (signing.hasMultipleSigners()) signing.apkContentsSigners
+                    else signing.signingCertificateHistory
+                    signatures.map { sig ->
+                        MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())
+                            .joinToString("") { b -> "%02X".format(b) }
                     }.distinct()
-                } catch (_: Exception) {
-                    emptyList()
-                }
+                } catch (_: Exception) { emptyList() }
 
-                val notes = mutableListOf<String>()
-                if (sensitive.isNotEmpty()) notes.add("Чувствительные разрешения: " + sensitive.joinToString(", "))
-                if (hasAccessibility) notes.add("Объявлена служба специальных возможностей")
-                if (hasAdmin) notes.add("Объявлена служба администратора устройства")
-                if ("android.permission.REQUEST_INSTALL_PACKAGES" in requested) {
-                    notes.add("Может запрашивать установку других APK")
+                val reasons = mutableListOf<String>()
+                var score = 0
+                if (sensitive.isNotEmpty()) {
+                    reasons.add("Чувствительные разрешения: " + sensitive.joinToString(", "))
+                    score += 1 + sensitive.size / 3
                 }
-                if ("android.permission.SYSTEM_ALERT_WINDOW" in requested) {
-                    notes.add("Запрашивает отображение окон поверх других приложений")
+                if (accessibility) {
+                    reasons.add("Объявлена служба специальных возможностей")
+                    score += 3
+                }
+                if (deviceAdmin) {
+                    reasons.add("Объявлена служба администратора устройства")
+                    score += 3
+                }
+                if (overlay) {
+                    reasons.add("Запрошено отображение поверх других приложений")
+                    score += 2
+                }
+                if (installPackages) {
+                    reasons.add("Запрошена возможность установки других APK")
+                    score += 2
+                }
+                if (accessibility && overlay && installPackages) {
+                    reasons.add("Обнаружено рискованное сочетание: Accessibility + overlay + установка APK")
+                    score += 4
                 }
                 if (appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-                    notes.add("APK помечен как отладочный")
+                    reasons.add("APK собран в режиме отладки")
+                    score += 2
                 }
                 if (appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_TEST_ONLY) != 0) {
-                    notes.add("APK помечен как тестовый")
+                    reasons.add("APK помечен как тестовый")
+                    score += 1
                 }
-                if (signerDigests.isEmpty()) notes.add("Не удалось получить сертификат подписи APK")
+                if (exportedCount > 8) {
+                    reasons.add("Много экспортируемых компонентов: $exportedCount (проверь, нужны ли они)")
+                    score += 1
+                }
+
+                val knownHashMatch = hash.uppercase(Locale.ROOT) in knownMaliciousSha256
+                if (knownHashMatch) {
+                    reasons.add("SHA-256 совпал с локальным списком известных вредоносных файлов")
+                    score = 100
+                }
+
+                val risk = when {
+                    knownHashMatch || score >= 8 -> "Высокий"
+                    score >= 4 -> "Повышенный"
+                    score >= 1 -> "Низкий"
+                    else -> "Явных индикаторов не найдено"
+                }
 
                 val report = ApkReport(
                     label = label,
@@ -524,79 +641,355 @@ class MainActivity : Activity() {
                     version = parsed.versionName ?: "не указана",
                     sha256 = hash,
                     signers = signerDigests,
-                    permissions = sensitive,
-                    notes = notes
+                    reasons = reasons,
+                    score = score,
+                    risk = risk,
+                    exportedComponents = exportedCount,
+                    knownHashMatch = knownHashMatch
                 )
 
                 runOnUiThread {
-                    statusText.text = "Анализ APK завершён"
-                    resultContainer.removeAllViews()
-                    resultContainer.addView(messageCard(
-                        report.label,
-                        "Пакет: " + report.packageName + "\nВерсия: " + report.version
-                    ))
-                    resultContainer.addView(messageCard("SHA-256 файла", report.sha256))
-                    resultContainer.addView(messageCard(
-                        "Сертификат подписи",
-                        if (report.signers.isEmpty()) "Сведения о сертификате недоступны"
-                        else report.signers.joinToString("\n\n")
-                    ))
-                    resultContainer.addView(messageCard(
-                        "Что обнаружено",
-                        if (report.notes.isEmpty()) {
-                            "В выбранном APK не обнаружены признаки из списка базовой проверки. Это не гарантирует безопасность файла."
-                        } else {
-                            report.notes.joinToString("\n") { "•  " + it } +
-                                "\n\nЭто индикаторы для ручной оценки, а не подтверждение вредоносности."
-                        }
-                    ))
-                    setBusy(false)
+                    pendingApkFile?.delete()
+                    pendingApkFile = staging
+                    staging = null
+                    lastApkReport = report
+                    isBusy = false
+                    saveHistory(
+                        "APK",
+                        report.label + " · " + report.packageName,
+                        "Оценка: " + report.risk,
+                        "SHA-256: " + report.sha256 + "; индикаторы: " +
+                            if (report.reasons.isEmpty()) "не найдены" else report.reasons.joinToString("; ")
+                    )
+                    showTab(TAB_SCANNER)
+                }
+            } catch (e: Exception) {
+                staging?.delete()
+                runOnUiThread {
+                    isBusy = false
+                    saveHistory("Ошибка", "Анализ APK", "Не завершён", e.message ?: "Неизвестная ошибка")
+                    AlertDialog.Builder(this)
+                        .setTitle("Не удалось проверить APK")
+                        .setMessage(e.message ?: "Файл недоступен или имеет неподдерживаемый формат.")
+                        .setPositiveButton("Понятно", null)
+                        .show()
+                    showTab(TAB_SCANNER)
+                }
+            }
+        }
+        showTab(TAB_SCANNER)
+    }
+
+    private fun apkReportCard(report: ApkReport, canQuarantine: Boolean): LinearLayout {
+        val box = card()
+        val tone = when {
+            report.knownHashMatch || report.score >= 8 -> 0xFFFF7777.toInt()
+            report.score >= 4 -> 0xFFFFC078.toInt()
+            report.score >= 1 -> 0xFF8CCBFF.toInt()
+            else -> 0xFF8EE6C7.toInt()
+        }
+        box.addView(text("ОЦЕНКА: ${report.risk.uppercase(Locale.getDefault())}", 11f, tone, true))
+        box.addView(space(7))
+        box.addView(text(report.label, 16f, Color.WHITE, true))
+        box.addView(space(4))
+        box.addView(text("Пакет: ${report.packageName}\nВерсия: ${report.version}", 11f, 0xFF9FB5CB.toInt()))
+        box.addView(space(9))
+        box.addView(text("SHA-256", 11f, 0xFF8FAAC6.toInt(), true))
+        box.addView(text(report.sha256, 10.5f, 0xFFD0DFEF.toInt()))
+        box.addView(space(8))
+        box.addView(text("Сертификат подписи", 11f, 0xFF8FAAC6.toInt(), true))
+        box.addView(text(
+            if (report.signers.isEmpty()) "Сведения о подписи недоступны"
+            else report.signers.joinToString("\n\n"),
+            10.5f, 0xFFD0DFEF.toInt()
+        ))
+        box.addView(space(8))
+        box.addView(text("Статический анализ", 11f, 0xFF8FAAC6.toInt(), true))
+        box.addView(text(
+            if (report.reasons.isEmpty()) "Правила этого сканера не обнаружили явных индикаторов."
+            else report.reasons.joinToString("\n") { "•  " + it },
+            12f, 0xFFD0DFEF.toInt()
+        ))
+        box.addView(space(8))
+        box.addView(text(
+            "Экспортируемые компоненты: ${report.exportedComponents}. Локальная база подтверждённых SHA-256 в этой версии не заполнена; точного сигнатурного заключения нет.",
+            10.5f, 0xFF9FB5CB.toInt()
+        ))
+        if (canQuarantine) {
+            box.addView(space(10))
+            box.addView(actionButton("▣   Поместить копию в карантин", false) {
+                quarantinePendingApk()
+            }, fullWidth())
+        }
+        box.addView(space(5))
+        box.addView(text(
+            "Оценка основана на эвристиках и не доказывает заражение или безопасность. Проверь назначение функций и источник файла.",
+            10.5f, 0xFFFFC078.toInt()
+        ))
+        return box
+    }
+
+    private fun quarantinePendingApk() {
+        val source = pendingApkFile
+        val report = lastApkReport
+        if (source == null || !source.exists() || report == null) {
+            showTab(TAB_QUARANTINE)
+            return
+        }
+        try {
+            val dir = quarantineDirectory()
+            if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("Не удалось создать папку карантина")
+            val id = UUID.randomUUID().toString()
+            val stored = File(dir, "$id.apk")
+            source.copyTo(stored, overwrite = false)
+            val entries = quarantineEntries().toMutableList()
+            entries.add(0, QuarantineEntry(
+                id = id,
+                originalName = report.label + ".apk",
+                packageName = report.packageName,
+                sha256 = report.sha256,
+                createdAt = System.currentTimeMillis()
+            ))
+            writeQuarantineEntries(entries)
+            source.delete()
+            pendingApkFile = null
+            saveHistory("Карантин", report.label, "Копия сохранена в закрытой папке приложения", report.sha256)
+            AlertDialog.Builder(this)
+                .setTitle("Копия помещена в карантин")
+                .setMessage("APK сохранён в закрытой папке Shield Protect. Исходный файл не удалён. Это действие не отключает уже установленное приложение.")
+                .setPositiveButton("Открыть карантин") { _, _ -> showTab(TAB_QUARANTINE) }
+                .setNegativeButton("Готово") { _, _ -> showTab(TAB_SCANNER) }
+                .show()
+        } catch (e: Exception) {
+            AlertDialog.Builder(this)
+                .setTitle("Не удалось поместить в карантин")
+                .setMessage(e.message ?: "Ошибка копирования.")
+                .setPositiveButton("ОК", null)
+                .show()
+        }
+    }
+
+    private fun quarantineDirectory(): File = File(filesDir, "quarantine")
+
+    private fun quarantineEntries(): List<QuarantineEntry> {
+        val array = try { JSONArray(preferences.getString(KEY_QUARANTINE, "[]")) } catch (_: Exception) {
+            JSONArray()
+        }
+        val results = mutableListOf<QuarantineEntry>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val entry = QuarantineEntry(
+                id = obj.optString("id"),
+                originalName = obj.optString("name"),
+                packageName = obj.optString("package"),
+                sha256 = obj.optString("sha256"),
+                createdAt = obj.optLong("createdAt")
+            )
+            if (File(quarantineDirectory(), entry.id + ".apk").exists()) results.add(entry)
+        }
+        return results
+    }
+
+    private fun writeQuarantineEntries(entries: List<QuarantineEntry>) {
+        val array = JSONArray()
+        entries.forEach { entry ->
+            array.put(JSONObject().apply {
+                put("id", entry.id)
+                put("name", entry.originalName)
+                put("package", entry.packageName)
+                put("sha256", entry.sha256)
+                put("createdAt", entry.createdAt)
+            })
+        }
+        preferences.edit().putString(KEY_QUARANTINE, array.toString()).apply()
+    }
+
+    private fun quarantineCard(entry: QuarantineEntry): LinearLayout {
+        val box = card()
+        box.addView(text(entry.originalName, 14f, Color.WHITE, true))
+        box.addView(space(4))
+        box.addView(text(
+            "Пакет: ${entry.packageName}\nДобавлен: ${formatDate(entry.createdAt)}",
+            10.5f, 0xFF9FB5CB.toInt()
+        ))
+        box.addView(space(7))
+        box.addView(text("SHA-256: ${entry.sha256}", 10f, 0xFFD0DFEF.toInt()))
+        box.addView(space(9))
+        box.addView(smallButton("Сохранить копию в файлы") {
+            exportQuarantinedFile(entry)
+        }, fullWidth())
+        box.addView(space(5))
+        box.addView(smallButton("Удалить из карантина") {
+            AlertDialog.Builder(this)
+                .setTitle("Удалить копию?")
+                .setMessage("Файл будет безвозвратно удалён из карантина Shield Protect. Исходный файл, если он ещё существует, не изменится.")
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Удалить") { _, _ ->
+                    File(quarantineDirectory(), entry.id + ".apk").delete()
+                    writeQuarantineEntries(quarantineEntries().filterNot { it.id == entry.id })
+                    saveHistory("Карантин", entry.originalName, "Копия удалена", entry.sha256)
+                    showTab(TAB_QUARANTINE)
+                }
+                .show()
+        }, fullWidth())
+        return box
+    }
+
+    private fun exportQuarantinedFile(entry: QuarantineEntry) {
+        val file = File(quarantineDirectory(), entry.id + ".apk")
+        if (!file.exists()) {
+            showTab(TAB_QUARANTINE)
+            return
+        }
+        pendingExportFile = file
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/vnd.android.package-archive"
+            putExtra(Intent.EXTRA_TITLE, entry.originalName)
+        }
+        startActivityForResult(intent, REQUEST_EXPORT)
+    }
+
+    private fun exportQuarantinedFile(uri: Uri) {
+        val source = pendingExportFile
+        pendingExportFile = null
+        if (source == null || !source.exists()) return
+        thread(name = "shield-quarantine-export") {
+            try {
+                val output = contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("Не удалось открыть место сохранения")
+                output.use { target -> source.inputStream().use { input -> input.copyTo(target) } }
+                runOnUiThread {
+                    saveHistory("Карантин", source.name, "Копия экспортирована через системный диалог", "")
+                    AlertDialog.Builder(this)
+                        .setTitle("Файл сохранён")
+                        .setMessage("Копия APK экспортирована. Экспорт не устанавливает приложение.")
+                        .setPositiveButton("ОК", null)
+                        .show()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    statusText.text = "Анализ APK не завершён"
-                    resultContainer.removeAllViews()
-                    resultContainer.addView(messageCard(
-                        "Не удалось проверить файл",
-                        e.message ?: "Файл недоступен или имеет неподдерживаемый формат."
-                    ))
-                    setBusy(false)
+                    AlertDialog.Builder(this)
+                        .setTitle("Не удалось экспортировать файл")
+                        .setMessage(e.message ?: "Ошибка сохранения.")
+                        .setPositiveButton("ОК", null)
+                        .show()
                 }
-            } finally {
-                tempFile?.delete()
             }
         }
     }
 
-    private fun sha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buffer = ByteArray(16 * 1024)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
-            }
+    private fun saveHistory(category: String, title: String, outcome: String, details: String) {
+        val entries = historyEntries().toMutableList()
+        entries.add(0, HistoryEntry(System.currentTimeMillis(), category, title, outcome, details))
+        val array = JSONArray()
+        entries.take(MAX_HISTORY).forEach { entry ->
+            array.put(JSONObject().apply {
+                put("time", entry.time)
+                put("category", entry.category)
+                put("title", entry.title)
+                put("outcome", entry.outcome)
+                put("details", entry.details)
+            })
         }
-        return digest.digest().joinToString("") { byte -> "%02X".format(byte) }
+        preferences.edit().putString(KEY_HISTORY, array.toString()).apply()
     }
 
-    private fun setBusy(busy: Boolean) {
-        scanButton.isEnabled = !busy
-        apkButton.isEnabled = !busy
-        scanButton.alpha = if (busy) 0.55f else 1f
-        apkButton.alpha = if (busy) 0.55f else 1f
-        progressBar.visibility = if (busy) View.VISIBLE else View.GONE
+    private fun historyEntries(): List<HistoryEntry> {
+        val array = try { JSONArray(preferences.getString(KEY_HISTORY, "[]")) } catch (_: Exception) {
+            JSONArray()
+        }
+        val result = mutableListOf<HistoryEntry>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            result.add(HistoryEntry(
+                obj.optLong("time"),
+                obj.optString("category"),
+                obj.optString("title"),
+                obj.optString("outcome"),
+                obj.optString("details")
+            ))
+        }
+        return result
+    }
+
+    private fun historyCard(entry: HistoryEntry): LinearLayout {
+        val box = card()
+        box.addView(text(entry.category.uppercase(Locale.getDefault()) + " · " + formatDate(entry.time),
+            9.5f, 0xFF82DCC0.toInt(), true))
+        box.addView(space(5))
+        box.addView(text(entry.title, 14f, Color.WHITE, true))
+        box.addView(space(4))
+        box.addView(text(entry.outcome, 12f, 0xFFD0DFEF.toInt()))
+        if (entry.details.isNotBlank()) {
+            box.addView(space(5))
+            box.addView(text(entry.details, 10.5f, 0xFF9FB5CB.toInt()))
+        }
+        return box
+    }
+
+    private fun appFindingCard(finding: AppFinding): LinearLayout {
+        val box = card()
+        val badge = when {
+            finding.score >= 8 -> "ВЫСОКИЙ ИНДИКАТОР"
+            finding.score >= 4 -> "ПРОВЕРИТЬ"
+            else -> "НИЗКИЙ ИНДИКАТОР"
+        }
+        val color = if (finding.score >= 8) 0xFFFF7777.toInt()
+            else if (finding.score >= 4) 0xFFFFC078.toInt() else 0xFF8CCBFF.toInt()
+        box.addView(text(badge, 10f, color, true))
+        box.addView(space(5))
+        box.addView(text(finding.label, 14f, Color.WHITE, true))
+        box.addView(space(4))
+        box.addView(text(finding.packageName, 10f, 0xFF8EAAC5.toInt()))
+        box.addView(space(7))
+        finding.reasons.forEach {
+            box.addView(text("•  $it", 11.5f, 0xFFD2DFEC.toInt()))
+        }
+        box.addView(space(7))
+        box.addView(smallButton("Открыть настройки приложения") {
+            try {
+                startActivity(Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + finding.packageName)
+                ))
+            } catch (_: Exception) { }
+        }, fullWidth())
+        return box
+    }
+
+    private fun statCard(label: String, value: String, footer: String): Pair<LinearLayout, TextView> {
+        val box = card()
+        box.addView(text(label, 9.5f, 0xFF8FAAC6.toInt(), true))
+        box.addView(space(5))
+        val number = text(value, 24f, Color.WHITE, true)
+        box.addView(number)
+        box.addView(space(3))
+        box.addView(text(footer, 10.5f, 0xFF9FB5CB.toInt()))
+        return Pair(box, number)
+    }
+
+    private fun progressCard(label: String): LinearLayout {
+        val box = card()
+        box.addView(text(label, 12f, Color.WHITE, true))
+        box.addView(space(7))
+        box.addView(ProgressBar(this).apply { isIndeterminate = true })
+        return box
+    }
+
+    private fun setBusy(value: Boolean) {
+        isBusy = value
+        updateNavigation()
     }
 
     private fun actionButton(label: String, primary: Boolean, onClick: () -> Unit): Button {
         return Button(this).apply {
             text = label
             isAllCaps = false
-            textSize = 14f
+            textSize = 13.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            minHeight = dp(55)
+            minHeight = dp(53)
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 if (primary) intArrayOf(0xFF087FC4.toInt(), 0xFF075A9D.toInt())
@@ -605,65 +998,67 @@ class MainActivity : Activity() {
                 cornerRadius = dp(15).toFloat()
                 setStroke(dp(1), if (primary) 0xFF35A7E6.toInt() else 0xFF315574.toInt())
             }
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(12), dp(9), dp(12), dp(9))
+            isEnabled = !isBusy
             setOnClickListener { onClick() }
         }
     }
 
-    private fun smallButton(label: String, onClick: () -> Unit): Button {
-        return Button(this).apply {
+    private fun smallButton(label: String, onClick: () -> Unit): Button =
+        smallButton(label, null, onClick)
+
+    private fun smallButton(
+        label: String,
+        params: LinearLayout.LayoutParams?,
+        onClick: () -> Unit
+    ): Button {
+        val button = Button(this).apply {
             text = label
             isAllCaps = false
-            textSize = 11f
+            textSize = 10.5f
             setTextColor(0xFFBBDCF4.toInt())
-            minHeight = dp(42)
-            background = rounded(0xFF142E49.toInt(), 0xFF315574.toInt(), 12)
+            minHeight = dp(39)
+            background = rounded(0xFF142E49.toInt(), 0xFF315574.toInt(), 11)
             setOnClickListener { onClick() }
         }
+        if (params != null) button.layoutParams = params
+        return button
     }
 
     private fun messageCard(title: String, body: String): LinearLayout {
         val box = card()
-        box.addView(text(title, 14f, Color.WHITE, true))
-        box.addView(space(6))
-        box.addView(text(body, 12f, 0xFFB8C9DC.toInt()))
+        box.addView(text(title, 13.5f, Color.WHITE, true))
+        box.addView(space(5))
+        box.addView(text(body, 11.5f, 0xFFB8C9DC.toInt()))
         return box
     }
 
-    private fun card(): LinearLayout {
-        return LinearLayout(this).apply {
+    private fun card(): LinearLayout =
+        LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(15), dp(14), dp(15), dp(14))
-            background = rounded(0xFF0D223A.toInt(), 0xFF1E3D5A.toInt(), 17)
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            background = rounded(0xFF0D223A.toInt(), 0xFF1E3D5A.toInt(), 16)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
+            ).apply { bottomMargin = dp(9) }
         }
-    }
 
-    private fun text(
-        value: String,
-        size: Float,
-        color: Int,
-        bold: Boolean = false
-    ): TextView {
-        return TextView(this).apply {
+    private fun text(value: String, size: Float, color: Int, bold: Boolean = false): TextView =
+        TextView(this).apply {
             text = value
             textSize = size
             setTextColor(color)
             if (bold) typeface = Typeface.DEFAULT_BOLD
             setLineSpacing(dp(2).toFloat(), 1f)
         }
-    }
 
-    private fun rounded(fill: Int, stroke: Int, radiusDp: Int): GradientDrawable {
-        return GradientDrawable().apply {
+    private fun rounded(fill: Int, stroke: Int, radiusDp: Int): GradientDrawable =
+        GradientDrawable().apply {
             setColor(fill)
             cornerRadius = dp(radiusDp).toFloat()
-            setStroke(dp(1), stroke)
+            if (stroke != 0) setStroke(dp(1), stroke)
         }
-    }
 
     private fun space(heightDp: Int): View = View(this).apply {
         layoutParams = LinearLayout.LayoutParams(1, dp(heightDp))
@@ -675,8 +1070,23 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT
         )
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
+    private fun formatDate(time: Long): String =
+        SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(time))
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(16 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { b -> "%02X".format(b) }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private data class AppFinding(
         val label: String,
@@ -691,12 +1101,40 @@ class MainActivity : Activity() {
         val version: String,
         val sha256: String,
         val signers: List<String>,
-        val permissions: List<String>,
-        val notes: List<String>
+        val reasons: List<String>,
+        val score: Int,
+        val risk: String,
+        val exportedComponents: Int,
+        val knownHashMatch: Boolean
+    )
+
+    private data class QuarantineEntry(
+        val id: String,
+        val originalName: String,
+        val packageName: String,
+        val sha256: String,
+        val createdAt: Long
+    )
+
+    private data class HistoryEntry(
+        val time: Long,
+        val category: String,
+        val title: String,
+        val outcome: String,
+        val details: String
     )
 
     companion object {
+        private const val TAB_HOME = "home"
+        private const val TAB_SCANNER = "scanner"
+        private const val TAB_QUARANTINE = "quarantine"
+        private const val TAB_HISTORY = "history"
+        private const val PREFS_NAME = "shield_local_data"
+        private const val KEY_HISTORY = "history_json"
+        private const val KEY_QUARANTINE = "quarantine_json"
         private const val REQUEST_APK = 2041
+        private const val REQUEST_EXPORT = 2042
         private const val MAX_APK_BYTES = 150L * 1024L * 1024L
+        private const val MAX_HISTORY = 50
     }
 }
