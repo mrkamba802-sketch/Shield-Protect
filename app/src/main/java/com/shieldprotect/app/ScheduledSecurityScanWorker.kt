@@ -43,7 +43,12 @@ class ScheduledSecurityScanWorker(
                     continue
                 }
 
-                ThreatEngine.assessInstalledApp(packageManager, app, info)?.let {
+                ThreatEngine.assessInstalledApp(
+                    packageManager,
+                    app,
+                    info,
+                    PermissionMlModel.get(applicationContext)
+                )?.let {
                     findings.add(it)
                 }
             }
