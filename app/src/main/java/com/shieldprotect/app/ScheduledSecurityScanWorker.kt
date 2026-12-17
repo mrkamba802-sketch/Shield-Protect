@@ -139,7 +139,7 @@ class ScheduledSecurityScanWorker(
         newFindings.forEach { finding ->
             alreadyNotified.add("${finding.packageName}:${finding.lastUpdateTime}:${finding.score}")
         }
-        preferences.edit().putStringSet(KEY_AUTO_NOTIFIED, alreadyNotified.takeLast(MAX_NOTIFIED_KEYS).toSet()).apply()
+        preferences.edit().putStringSet(KEY_AUTO_NOTIFIED, alreadyNotified.toList().takeLast(MAX_NOTIFIED_KEYS).toSet()).apply()
     }
 
     companion object {
