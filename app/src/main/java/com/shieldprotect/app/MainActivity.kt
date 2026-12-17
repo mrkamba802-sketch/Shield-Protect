@@ -776,13 +776,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun inspectApk(uri: Uri) {
+    private fun inspectSelectedFile(uri: Uri) {
         if (isBusy) return
         setBusy(true)
-        thread(name = "shield-apk-audit") {
+        thread(name = "shield-file-audit") {
             var stagingForCleanup: File? = null
             try {
-                val tempFile = File.createTempFile("shield-pending-", ".apk", cacheDir)
+                val tempFile = File.createTempFile("shield-pending-", ".bin", cacheDir)
                 stagingForCleanup = tempFile
                 val input = contentResolver.openInputStream(uri)
                     ?: throw IllegalArgumentException("Не удалось открыть выбранный файл")
@@ -794,13 +794,16 @@ class MainActivity : Activity() {
                             val count = source.read(buffer)
                             if (count < 0) break
                             total += count
-                            require(total <= MAX_APK_BYTES) { "Файл больше 150 МБ. Выбери APK меньшего размера." }
+                            require(total <= MAX_FILE_BYTES) { "Файл больше 150 МБ. Выбери файл меньшего размера." }
                             output.write(buffer, 0, count)
                         }
                     }
                 }
 
+                val fileName = queryDisplayName(uri)
+                val size = tempFile.length()
                 val hash = sha256(tempFile)
+                val detectedType = detectFileType(tempFile, fileName)
                 val flags = PackageManager.GET_PERMISSIONS or
                     PackageManager.GET_SERVICES or
                     PackageManager.GET_ACTIVITIES or
@@ -808,122 +811,151 @@ class MainActivity : Activity() {
                     PackageManager.GET_PROVIDERS or
                     PackageManager.GET_SIGNING_CERTIFICATES
                 val parsed = packageManager.getPackageArchiveInfo(tempFile.absolutePath, flags)
-                    ?: throw IllegalArgumentException("Файл не распознан как корректный APK")
 
-                val appInfo = parsed.applicationInfo
-                val label = if (appInfo != null) {
-                    appInfo.sourceDir = tempFile.absolutePath
-                    appInfo.publicSourceDir = tempFile.absolutePath
-                    try { appInfo.loadLabel(packageManager).toString() } catch (_: Exception) {
-                        parsed.packageName ?: "Без названия"
+                val report: FileReport
+                if (parsed != null) {
+                    val appInfo = parsed.applicationInfo
+                    val label = if (appInfo != null) {
+                        appInfo.sourceDir = tempFile.absolutePath
+                        appInfo.publicSourceDir = tempFile.absolutePath
+                        try { appInfo.loadLabel(packageManager).toString() } catch (_: Exception) {
+                            parsed.packageName ?: fileName
+                        }
+                    } else parsed.packageName ?: fileName
+
+                    val requested = parsed.requestedPermissions?.toSet() ?: emptySet()
+                    val services = parsed.services ?: emptyArray()
+                    val accessibility = services.any {
+                        it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE"
                     }
-                } else parsed.packageName ?: "Без названия"
+                    val deviceAdmin = services.any {
+                        it.permission == "android.permission.BIND_DEVICE_ADMIN"
+                    }
+                    val overlay = "android.permission.SYSTEM_ALERT_WINDOW" in requested
+                    val canInstallPackages = "android.permission.REQUEST_INSTALL_PACKAGES" in requested
+                    val smsGroup = "android.permission.READ_SMS" in requested &&
+                        "android.permission.SEND_SMS" in requested
+                    val sensitive = requested.mapNotNull { sensitivePermissions[it] }.distinct()
+                    val exportedCount =
+                        (parsed.activities?.count { it.exported == true } ?: 0) +
+                        (parsed.receivers?.count { it.exported == true } ?: 0) +
+                        (parsed.services?.count { it.exported == true } ?: 0) +
+                        (parsed.providers?.count { it.exported == true } ?: 0)
 
-                val requested = parsed.requestedPermissions?.toSet() ?: emptySet()
-                val services = parsed.services ?: emptyArray()
-                val accessibility = services.any {
-                    it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE"
-                }
-                val deviceAdmin = services.any {
-                    it.permission == "android.permission.BIND_DEVICE_ADMIN"
-                }
-                val overlay = "android.permission.SYSTEM_ALERT_WINDOW" in requested
-                val installPackages = "android.permission.REQUEST_INSTALL_PACKAGES" in requested
-                val sensitive = requested.mapNotNull { sensitivePermissions[it] }.distinct()
-                val exportedCount =
-                    (parsed.activities?.count { it.exported == true } ?: 0) +
-                    (parsed.receivers?.count { it.exported == true } ?: 0) +
-                    (parsed.services?.count { it.exported == true } ?: 0) +
-                    (parsed.providers?.count { it.exported == true } ?: 0)
+                    val signerDigests = try {
+                        val signing = parsed.signingInfo
+                        val signatures = if (signing == null) emptyArray()
+                        else if (signing.hasMultipleSigners()) signing.apkContentsSigners
+                        else signing.signingCertificateHistory
+                        signatures.map { sig ->
+                            MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())
+                                .joinToString("") { b -> "%02X".format(b) }
+                        }.distinct()
+                    } catch (_: Exception) { emptyList() }
 
-                val signerDigests = try {
-                    val signing = parsed.signingInfo
-                    val signatures = if (signing == null) emptyArray()
-                    else if (signing.hasMultipleSigners()) signing.apkContentsSigners
-                    else signing.signingCertificateHistory
-                    signatures.map { sig ->
-                        MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())
-                            .joinToString("") { b -> "%02X".format(b) }
-                    }.distinct()
-                } catch (_: Exception) { emptyList() }
+                    val reasons = mutableListOf<String>()
+                    var score = 0
+                    if (sensitive.isNotEmpty()) {
+                        reasons.add("Запрошенные чувствительные разрешения: " + sensitive.joinToString(", "))
+                    }
+                    if (accessibility) reasons.add("Объявлена служба специальных возможностей")
+                    if (deviceAdmin) reasons.add("Объявлена служба администратора устройства")
+                    if (overlay) reasons.add("Запрошено отображение поверх других приложений")
+                    if (canInstallPackages) reasons.add("Запрошена возможность установки других APK")
 
-                val reasons = mutableListOf<String>()
-                var score = 0
-                if (sensitive.isNotEmpty()) {
-                    reasons.add("Чувствительные разрешения: " + sensitive.joinToString(", "))
-                    score += 1 + sensitive.size / 3
-                }
-                if (accessibility) {
-                    reasons.add("Объявлена служба специальных возможностей")
-                    score += 3
-                }
-                if (deviceAdmin) {
-                    reasons.add("Объявлена служба администратора устройства")
-                    score += 3
-                }
-                if (overlay) {
-                    reasons.add("Запрошено отображение поверх других приложений")
-                    score += 2
-                }
-                if (installPackages) {
-                    reasons.add("Запрошена возможность установки других APK")
-                    score += 2
-                }
-                if (accessibility && overlay && installPackages) {
-                    reasons.add("Обнаружено рискованное сочетание: Accessibility + overlay + установка APK")
-                    score += 4
-                }
-                if (appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-                    reasons.add("APK собран в режиме отладки")
-                    score += 2
-                }
-                if (appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_TEST_ONLY) != 0) {
-                    reasons.add("APK помечен как тестовый")
-                    score += 1
-                }
-                if (exportedCount > 8) {
-                    reasons.add("Много экспортируемых компонентов: $exportedCount (проверь, нужны ли они)")
-                    score += 1
-                }
+                    if (accessibility && overlay && canInstallPackages) {
+                        reasons.add("Сочетание Accessibility + overlay + установка APK")
+                        score += 9
+                    }
+                    if (accessibility && smsGroup && canInstallPackages) {
+                        reasons.add("Сочетание доступа к SMS, Accessibility и установки APK")
+                        score += 9
+                    }
+                    if (deviceAdmin && overlay && canInstallPackages) {
+                        reasons.add("Сочетание прав администратора, overlay и установки APK")
+                        score += 8
+                    }
+                    if (appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                        reasons.add("APK помечен как отладочный")
+                        score += 2
+                    }
+                    if (appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_TEST_ONLY) != 0) {
+                        reasons.add("APK помечен как тестовый")
+                        score += 1
+                    }
+                    if (exportedCount > 12) {
+                        reasons.add("Много экспортируемых компонентов ($exportedCount); проверь назначение")
+                        score += 1
+                    }
 
-                val knownHashMatch = hash.uppercase(Locale.ROOT) in knownMaliciousSha256
-                if (knownHashMatch) {
-                    reasons.add("SHA-256 совпал с локальным списком известных вредоносных файлов")
-                    score = 100
-                }
+                    val knownHashMatch = hash.uppercase(Locale.ROOT) in knownMaliciousSha256
+                    if (knownHashMatch) {
+                        reasons.add("SHA-256 совпал с локальным списком известных вредоносных файлов")
+                        score = 100
+                    }
 
-                val risk = when {
-                    knownHashMatch || score >= 8 -> "Высокий"
-                    score >= 4 -> "Повышенный"
-                    score >= 1 -> "Низкий"
-                    else -> "Явных индикаторов не найдено"
+                    val risk = when {
+                        knownHashMatch || score >= 8 -> "Высокий индикатор"
+                        score >= 4 -> "Повышенное внимание"
+                        score >= 1 -> "Низкий индикатор"
+                        else -> "Явных индикаторов не найдено"
+                    }
+                    report = FileReport(
+                        label = label,
+                        fileName = fileName,
+                        packageName = parsed.packageName ?: "Неизвестный пакет",
+                        version = parsed.versionName ?: "не указана",
+                        sha256 = hash,
+                        signers = signerDigests,
+                        reasons = reasons,
+                        score = score,
+                        risk = risk,
+                        exportedComponents = exportedCount,
+                        knownHashMatch = knownHashMatch,
+                        detectedType = "Android APK",
+                        sizeBytes = size,
+                        isApk = true
+                    )
+                } else {
+                    val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    val executable = detectedType.contains("исполняемый", ignoreCase = true) ||
+                        extension in setOf("exe", "dll", "so", "dex", "jar", "sh", "bat", "cmd", "ps1", "vbs", "js")
+                    val knownHashMatch = hash.uppercase(Locale.ROOT) in knownMaliciousSha256
+                    val reasons = mutableListOf<String>()
+                    if (executable) {
+                        reasons.add("Файл имеет исполняемый или сценарный формат. Сам по себе этот формат не означает заражение.")
+                    }
+                    if (knownHashMatch) reasons.add("SHA-256 совпал с локальным списком известных вредоносных файлов")
+                    report = FileReport(
+                        label = fileName,
+                        fileName = fileName,
+                        packageName = "Не является распознанным APK",
+                        version = "—",
+                        sha256 = hash,
+                        signers = emptyList(),
+                        reasons = reasons,
+                        score = if (knownHashMatch) 100 else if (executable) 1 else 0,
+                        risk = if (knownHashMatch) "Высокий индикатор" else if (executable) "Требует осторожности" else "Формат и хеш проверены",
+                        exportedComponents = 0,
+                        knownHashMatch = knownHashMatch,
+                        detectedType = detectedType,
+                        sizeBytes = size,
+                        isApk = false
+                    )
                 }
-
-                val report = ApkReport(
-                    label = label,
-                    packageName = parsed.packageName ?: "Неизвестный пакет",
-                    version = parsed.versionName ?: "не указана",
-                    sha256 = hash,
-                    signers = signerDigests,
-                    reasons = reasons,
-                    score = score,
-                    risk = risk,
-                    exportedComponents = exportedCount,
-                    knownHashMatch = knownHashMatch
-                )
 
                 runOnUiThread {
-                    pendingApkFile?.delete()
-                    pendingApkFile = tempFile
+                    pendingSelectedFile?.delete()
+                    pendingSelectedFile = tempFile
+                    pendingSelectedFileName = fileName
                     stagingForCleanup = null
-                    lastApkReport = report
+                    lastFileReport = report
                     isBusy = false
                     saveHistory(
-                        "APK",
-                        report.label + " · " + report.packageName,
-                        "Оценка: " + report.risk,
-                        "SHA-256: " + report.sha256 + "; индикаторы: " +
-                            if (report.reasons.isEmpty()) "не найдены" else report.reasons.joinToString("; ")
+                        "Файл",
+                        report.fileName,
+                        "Тип: ${report.detectedType} · ${report.risk}",
+                        "SHA-256: ${report.sha256}"
                     )
                     showTab(TAB_SCANNER)
                 }
@@ -931,9 +963,9 @@ class MainActivity : Activity() {
                 stagingForCleanup?.delete()
                 runOnUiThread {
                     isBusy = false
-                    saveHistory("Ошибка", "Анализ APK", "Не завершён", e.message ?: "Неизвестная ошибка")
+                    saveHistory("Ошибка", "Проверка файла", "Не завершена", e.message ?: "Неизвестная ошибка")
                     AlertDialog.Builder(this)
-                        .setTitle("Не удалось проверить APK")
+                        .setTitle("Не удалось проверить файл")
                         .setMessage(e.message ?: "Файл недоступен или имеет неподдерживаемый формат.")
                         .setPositiveButton("Понятно", null)
                         .show()
@@ -944,7 +976,58 @@ class MainActivity : Activity() {
         showTab(TAB_SCANNER)
     }
 
-    private fun apkReportCard(report: ApkReport, canQuarantine: Boolean): LinearLayout {
+    private fun queryDisplayName(uri: Uri): String {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            } ?: (uri.lastPathSegment ?: "selected-file")
+        } catch (_: Exception) {
+            uri.lastPathSegment ?: "selected-file"
+        }
+    }
+
+    private fun detectFileType(file: File, fileName: String): String {
+        val header = ByteArray(16)
+        val count = file.inputStream().use { it.read(header) }
+        fun has(vararg bytes: Int): Boolean =
+            count >= bytes.size && bytes.indices.all { (header[it].toInt() and 0xFF) == bytes[it] }
+
+        return when {
+            has(0x25, 0x50, 0x44, 0x46) -> "PDF-документ"
+            has(0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) -> "PNG-изображение"
+            has(0xFF, 0xD8, 0xFF) -> "JPEG-изображение"
+            has(0x47, 0x49, 0x46, 0x38) -> "GIF-изображение"
+            has(0x4D, 0x5A) -> "Windows PE / исполняемый файл"
+            has(0x7F, 0x45, 0x4C, 0x46) -> "ELF / исполняемый файл"
+            count >= 4 && header[0] == 'd'.code.toByte() &&
+                header[1] == 'e'.code.toByte() && header[2] == 'x'.code.toByte() -> "Dalvik DEX / исполняемый байткод"
+            has(0x50, 0x4B, 0x03, 0x04) -> "ZIP-архив"
+            count >= 4 && header[0] == 'R'.code.toByte() &&
+                header[1] == 'I'.code.toByte() && header[2] == 'F'.code.toByte() &&
+                header[3] == 'F'.code.toByte() -> "RIFF-медиафайл"
+            else -> {
+                val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                when (extension) {
+                    "txt" -> "Текстовый файл"
+                    "apk" -> "Файл с расширением APK, но формат не распознан"
+                    "zip" -> "ZIP-архив или контейнер"
+                    "mp4" -> "Видео MP4 или контейнер"
+                    "mp3" -> "Аудиофайл MP3"
+                    "json" -> "JSON-файл"
+                    "xml" -> "XML-файл"
+                    else -> if (extension.isBlank()) "Неизвестный формат" else "Файл .$extension"
+                }
+            }
+        }
+    }
+
+    private fun formatBytes(size: Long): String = when {
+        size >= 1024L * 1024L -> String.format(Locale.getDefault(), "%.2f МБ", size / (1024.0 * 1024.0))
+        size >= 1024L -> String.format(Locale.getDefault(), "%.1f КБ", size / 1024.0)
+        else -> "$size Б"
+    }
+
+    private fun selectedFileReportCard(report: FileReport, canQuarantine: Boolean): LinearLayout {
         val box = card()
         val tone = when {
             report.knownHashMatch || report.score >= 8 -> 0xFFFF7777.toInt()
@@ -954,43 +1037,93 @@ class MainActivity : Activity() {
         }
         box.addView(text("ОЦЕНКА: ${report.risk.uppercase(Locale.getDefault())}", 11f, tone, true))
         box.addView(space(7))
-        box.addView(text(report.label, 16f, Color.WHITE, true))
+        box.addView(text(report.fileName, 15f, Color.WHITE, true))
         box.addView(space(4))
-        box.addView(text("Пакет: ${report.packageName}\nВерсия: ${report.version}", 11f, 0xFF9FB5CB.toInt()))
+        box.addView(text(
+            "Формат: ${report.detectedType}\nРазмер: ${formatBytes(report.sizeBytes)}",
+            11f, 0xFF9FB5CB.toInt()
+        ))
+        if (report.isApk) {
+            box.addView(space(5))
+            box.addView(text(
+                "Пакет: ${report.packageName}\nВерсия: ${report.version}",
+                11f, 0xFF9FB5CB.toInt()
+            ))
+        }
         box.addView(space(9))
         box.addView(text("SHA-256", 11f, 0xFF8FAAC6.toInt(), true))
         box.addView(text(report.sha256, 10.5f, 0xFFD0DFEF.toInt()))
+        if (report.isApk) {
+            box.addView(space(8))
+            box.addView(text("Сертификат подписи APK", 11f, 0xFF8FAAC6.toInt(), true))
+            box.addView(text(
+                if (report.signers.isEmpty()) "Сведения о подписи недоступны"
+                else report.signers.joinToString("\n\n"),
+                10.5f, 0xFFD0DFEF.toInt()
+            ))
+            box.addView(space(8))
+            box.addView(text("Экспортируемые компоненты: ${report.exportedComponents}", 10.5f, 0xFF9FB5CB.toInt()))
+        }
         box.addView(space(8))
-        box.addView(text("Сертификат подписи", 11f, 0xFF8FAAC6.toInt(), true))
+        box.addView(text("Результат статического анализа", 11f, 0xFF8FAAC6.toInt(), true))
         box.addView(text(
-            if (report.signers.isEmpty()) "Сведения о подписи недоступны"
-            else report.signers.joinToString("\n\n"),
-            10.5f, 0xFFD0DFEF.toInt()
-        ))
-        box.addView(space(8))
-        box.addView(text("Статический анализ", 11f, 0xFF8FAAC6.toInt(), true))
-        box.addView(text(
-            if (report.reasons.isEmpty()) "Правила этого сканера не обнаружили явных индикаторов."
+            if (report.reasons.isEmpty()) "В рамках ограниченной проверки явные индикаторы не найдены."
             else report.reasons.joinToString("\n") { "•  " + it },
             12f, 0xFFD0DFEF.toInt()
         ))
-        box.addView(space(8))
+        box.addView(space(7))
         box.addView(text(
-            "Экспортируемые компоненты: ${report.exportedComponents}. Локальная база подтверждённых SHA-256 в этой версии не заполнена; точного сигнатурного заключения нет.",
+            "Встроенная база подтверждённых SHA-256 пока не содержит проверенных записей. Анализ не гарантирует обнаружение всех угроз и не доказывает безопасность файла.",
             10.5f, 0xFF9FB5CB.toInt()
         ))
         if (canQuarantine) {
             box.addView(space(10))
             box.addView(actionButton("▣   Поместить копию в карантин", false) {
-                quarantinePendingApk()
+                quarantinePendingFile()
             }, fullWidth())
         }
-        box.addView(space(5))
-        box.addView(text(
-            "Оценка основана на эвристиках и не доказывает заражение или безопасность. Проверь назначение функций и источник файла.",
-            10.5f, 0xFFFFC078.toInt()
-        ))
         return box
+    }
+
+    private fun quarantinePendingFile() {
+        val source = pendingSelectedFile
+        val report = lastFileReport
+        if (source == null || !source.exists() || report == null) {
+            showTab(TAB_QUARANTINE)
+            return
+        }
+        try {
+            val dir = quarantineDirectory()
+            if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("Не удалось создать папку карантина")
+            val id = UUID.randomUUID().toString()
+            val storedName = "$id.qtn"
+            source.copyTo(File(dir, storedName), overwrite = false)
+            val entries = quarantineEntries().toMutableList()
+            entries.add(0, QuarantineEntry(
+                id = id,
+                originalName = pendingSelectedFileName,
+                packageName = if (report.isApk) report.packageName else report.detectedType,
+                sha256 = report.sha256,
+                createdAt = System.currentTimeMillis(),
+                storedFile = storedName
+            ))
+            writeQuarantineEntries(entries)
+            source.delete()
+            pendingSelectedFile = null
+            saveHistory("Карантин", pendingSelectedFileName, "Копия сохранена в закрытой папке приложения", report.sha256)
+            AlertDialog.Builder(this)
+                .setTitle("Копия помещена в карантин")
+                .setMessage("Копия файла сохранена в закрытой папке Shield Protect. Исходный файл не удалён. Карантин приложения не отключает уже установленную программу.")
+                .setPositiveButton("Открыть карантин") { _, _ -> showTab(TAB_QUARANTINE) }
+                .setNegativeButton("Готово") { _, _ -> showTab(TAB_SCANNER) }
+                .show()
+        } catch (e: Exception) {
+            AlertDialog.Builder(this)
+                .setTitle("Не удалось поместить файл в карантин")
+                .setMessage(e.message ?: "Ошибка копирования.")
+                .setPositiveButton("ОК", null)
+                .show()
+        }
     }
 
     private fun quarantinePendingApk() {
