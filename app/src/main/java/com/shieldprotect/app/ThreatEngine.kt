@@ -85,5 +85,68 @@ object ThreatEngine {
         )
     }
 
+    fun assessApkArchive(
+        packageManager: PackageManager,
+        info: PackageInfo,
+        fileName: String,
+        fileLastModified: Long
+    ): ThreatFinding? {
+        val app = info.applicationInfo ?: return null
+        val requested = info.requestedPermissions?.toSet() ?: emptySet()
+        val services = info.services ?: emptyArray()
+
+        val accessibility = services.any {
+            it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE"
+        }
+        val deviceAdmin = services.any {
+            it.permission == "android.permission.BIND_DEVICE_ADMIN"
+        }
+        val overlay = "android.permission.SYSTEM_ALERT_WINDOW" in requested
+        val canInstallPackages = "android.permission.REQUEST_INSTALL_PACKAGES" in requested
+        val smsGroup = "android.permission.READ_SMS" in requested &&
+            "android.permission.SEND_SMS" in requested
+        val debuggable = (app.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+        val reasons = mutableListOf<String>()
+        var score = 0
+
+        if (accessibility && overlay && canInstallPackages) {
+            reasons.add("Accessibility + overlay + возможность установки APK")
+            score += 9
+        }
+        if (accessibility && smsGroup && canInstallPackages) {
+            reasons.add("Доступ к SMS + Accessibility + установка APK")
+            score += 9
+        }
+        if (deviceAdmin && overlay && canInstallPackages) {
+            reasons.add("Права администратора + overlay + установка APK")
+            score += 8
+        }
+        if (accessibility && deviceAdmin && canInstallPackages) {
+            reasons.add("Сочетание специальных возможностей, администратора и установки APK")
+            score += 8
+        }
+        if (debuggable && score > 0) {
+            reasons.add("Дополнительный фактор: приложение собрано в режиме отладки")
+            score += 1
+        }
+        if (score < ALERT_SCORE) return null
+
+        val label = try {
+            app.sourceDir = app.sourceDir ?: ""
+            app.loadLabel(packageManager).toString()
+        } catch (_: Exception) {
+            fileName
+        }
+
+        return ThreatFinding(
+            label = label,
+            packageName = info.packageName ?: fileName,
+            score = score,
+            reasons = reasons.distinct(),
+            lastUpdateTime = fileLastModified
+        )
+    }
+
     private const val ALERT_SCORE = 8
 }
