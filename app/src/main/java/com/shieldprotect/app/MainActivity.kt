@@ -517,13 +517,14 @@ class MainActivity : Activity() {
         if (isBusy) return
         setBusy(true)
         thread(name = "shield-apk-audit") {
-            var staging: File? = null
+            var stagingForCleanup: File? = null
             try {
-                staging = File.createTempFile("shield-pending-", ".apk", cacheDir)
+                val tempFile = File.createTempFile("shield-pending-", ".apk", cacheDir)
+                stagingForCleanup = tempFile
                 val input = contentResolver.openInputStream(uri)
                     ?: throw IllegalArgumentException("Не удалось открыть выбранный файл")
                 input.use { source ->
-                    FileOutputStream(staging).use { output ->
+                    FileOutputStream(tempFile).use { output ->
                         val buffer = ByteArray(32 * 1024)
                         var total = 0L
                         while (true) {
@@ -536,20 +537,20 @@ class MainActivity : Activity() {
                     }
                 }
 
-                val hash = sha256(staging)
+                val hash = sha256(tempFile)
                 val flags = PackageManager.GET_PERMISSIONS or
                     PackageManager.GET_SERVICES or
                     PackageManager.GET_ACTIVITIES or
                     PackageManager.GET_RECEIVERS or
                     PackageManager.GET_PROVIDERS or
                     PackageManager.GET_SIGNING_CERTIFICATES
-                val parsed = packageManager.getPackageArchiveInfo(staging.absolutePath, flags)
+                val parsed = packageManager.getPackageArchiveInfo(tempFile.absolutePath, flags)
                     ?: throw IllegalArgumentException("Файл не распознан как корректный APK")
 
                 val appInfo = parsed.applicationInfo
                 val label = if (appInfo != null) {
-                    appInfo.sourceDir = staging.absolutePath
-                    appInfo.publicSourceDir = staging.absolutePath
+                    appInfo.sourceDir = tempFile.absolutePath
+                    appInfo.publicSourceDir = tempFile.absolutePath
                     try { appInfo.loadLabel(packageManager).toString() } catch (_: Exception) {
                         parsed.packageName ?: "Без названия"
                     }
@@ -650,8 +651,8 @@ class MainActivity : Activity() {
 
                 runOnUiThread {
                     pendingApkFile?.delete()
-                    pendingApkFile = staging
-                    staging = null
+                    pendingApkFile = tempFile
+                    stagingForCleanup = null
                     lastApkReport = report
                     isBusy = false
                     saveHistory(
@@ -664,7 +665,7 @@ class MainActivity : Activity() {
                     showTab(TAB_SCANNER)
                 }
             } catch (e: Exception) {
-                staging?.delete()
+                stagingForCleanup?.delete()
                 runOnUiThread {
                     isBusy = false
                     saveHistory("Ошибка", "Анализ APK", "Не завершён", e.message ?: "Неизвестная ошибка")
