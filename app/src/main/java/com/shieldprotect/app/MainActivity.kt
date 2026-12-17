@@ -1727,6 +1727,23 @@ class MainActivity : Activity() {
             setLineSpacing(dp(2).toFloat(), 1f)
         }
 
+    private fun rounded(fill: Int, stroke: Int, radiusDp: Int): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (stroke != 0) setStroke(dp(1), stroke)
+        }
+
+    private fun space(heightDp: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(1, dp(heightDp))
+    }
+
+    private fun fullWidth(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+
     private fun formatDate(time: Long): String =
         SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(time))
 
