@@ -93,6 +93,10 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        checkedAppCount = preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED, 0)
+        if (preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)) {
+            ScanScheduler.enable(this)
+        }
         window.statusBarColor = Color.rgb(5, 16, 31)
         window.navigationBarColor = Color.rgb(5, 16, 31)
         buildAppShell()
@@ -209,7 +213,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 12f, 0xFFA8BCD3.toInt()))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.3"
+            text = "1.4"
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(0xFF82DCC0.toInt())
@@ -255,6 +259,11 @@ class MainActivity : Activity() {
         stats.addView(flagged.first, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
         page.addView(stats)
 
+        page.addView(space(12))
+        buildAutoScanPanel(page)
+        page.addView(space(12))
+        buildIntelligencePanel(page)
+
         page.addView(space(18))
         page.addView(text("Быстрый доступ", 18f, Color.WHITE, true))
         page.addView(space(9))
@@ -290,6 +299,8 @@ class MainActivity : Activity() {
     private fun buildScanner(page: LinearLayout) {
         buildHeader(page, "Сканирование и анализ")
         page.addView(space(15))
+        buildAutoScanPanel(page)
+        page.addView(space(14))
 
         page.addView(text("Проверка устройства", 18f, Color.WHITE, true))
         page.addView(space(7))
@@ -344,6 +355,107 @@ class MainActivity : Activity() {
             page.addView(space(7))
             page.addView(selectedFileReportCard(report, pendingSelectedFile?.exists() == true))
         }
+    }
+
+    private fun buildAutoScanPanel(page: LinearLayout) {
+        val enabled = preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)
+        val lastScan = preferences.getLong(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SCAN, 0L)
+        val summary = preferences.getString(
+            ScheduledSecurityScanWorker.KEY_AUTO_LAST_SUMMARY,
+            "Автоматические проверки ещё не запускались."
+        ) ?: "Автоматические проверки ещё не запускались."
+        val lastText = if (lastScan > 0L) {
+            SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(lastScan))
+        } else {
+            "Пока нет данных"
+        }
+
+        val box = card()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(text("АВТОМАТИЧЕСКОЕ СКАНИРОВАНИЕ", 10f, 0xFF8EE6C7.toInt(), true),
+            LinearLayout.LayoutParams(0, -2, 1f))
+        val status = TextView(this).apply {
+            text = if (enabled) "ВКЛЮЧЕНО" else "ВЫКЛЮЧЕНО"
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (enabled) 0xFF8EE6C7.toInt() else 0xFFFFC078.toInt())
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = rounded(
+                if (enabled) 0xFF12352F.toInt() else 0xFF46331C.toInt(),
+                if (enabled) 0xFF1F6859.toInt() else 0xFF805A2A.toInt(),
+                20
+            )
+        }
+        header.addView(status)
+        box.addView(header)
+        box.addView(space(8))
+        box.addView(text(
+            if (enabled) "Плановая проверка каждые 6 часов и дополнительная проверка после установки или обновления приложения."
+            else "Включи плановые проверки установленных приложений. Проверка выполняется локально.",
+            11.5f, 0xFFD0DFEF.toInt()
+        ))
+        box.addView(space(8))
+        box.addView(text("Последний запуск: $lastText", 10.5f, 0xFF9FB5CB.toInt()))
+        box.addView(text(summary, 11f, 0xFFB8C9DC.toInt()))
+        box.addView(space(9))
+        box.addView(actionButton(
+            if (enabled) "Отключить автосканирование" else "Включить автосканирование",
+            enabled
+        ) {
+            setAutoScanEnabled(!preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false))
+        }, fullWidth())
+        box.addView(space(6))
+        box.addView(smallButton("Проверить сейчас") {
+            ScanScheduler.runNow(this)
+            saveHistory("Автоскан", "Ручной запуск фоновой проверки", "Запущена задача WorkManager", "Результат появится после выполнения Android-задачи.")
+            AlertDialog.Builder(this)
+                .setTitle("Проверка поставлена в очередь")
+                .setMessage("Android запустит локальную проверку в ближайшее время. Фоновая задача может быть отложена системой.")
+                .setPositiveButton("ОК") { _, _ -> showTab(currentTab) }
+                .show()
+        }, fullWidth())
+        page.addView(box)
+    }
+
+    private fun buildIntelligencePanel(page: LinearLayout) {
+        val box = card()
+        box.addView(text("SHIELD INTELLIGENCE", 10f, 0xFF8CCBFF.toInt(), true))
+        box.addView(space(6))
+        box.addView(text("Объяснимый анализ угроз", 15f, Color.WHITE, true))
+        box.addView(space(5))
+        box.addView(text(
+            "Локальный движок сравнивает сочетания функций приложения и показывает причины оценки. Обычные разрешения и неизвестный магазин не считаются угрозой сами по себе. Нейросетевая модель пока не подключена: мы не называем правила искусственным интеллектом и не выдаём неподтверждённые догадки за обнаруженный вирус.",
+            11.5f, 0xFFB8C9DC.toInt()
+        ))
+        page.addView(box)
+    }
+
+    private fun setAutoScanEnabled(enabled: Boolean) {
+        if (enabled) {
+            ScanScheduler.enable(this)
+            preferences.edit().putBoolean(KEY_AUTO_SCAN_ENABLED, true).apply()
+            if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                    REQUEST_AUTO_SCAN_NOTIFICATIONS
+                )
+            }
+        } else {
+            ScanScheduler.disable(this)
+            preferences.edit().putBoolean(KEY_AUTO_SCAN_ENABLED, false).apply()
+        }
+        saveHistory(
+            "Автоскан",
+            "Плановое сканирование",
+            if (enabled) "Включено · каждые 6 часов" else "Отключено",
+            "Проверки выполняются локально. Android может переносить время запуска для экономии батареи."
+        )
+        showTab(currentTab)
     }
 
     private fun buildRealtimeSection(page: LinearLayout) {
@@ -612,51 +724,13 @@ class MainActivity : Activity() {
     }
 
     private fun evaluateInstalledApp(info: PackageInfo, app: ApplicationInfo): AppFinding? {
-        val requested = info.requestedPermissions?.toSet() ?: emptySet()
-        val services = info.services ?: emptyArray()
-
-        val accessibility = services.any {
-            it.permission == "android.permission.BIND_ACCESSIBILITY_SERVICE"
-        }
-        val deviceAdmin = services.any {
-            it.permission == "android.permission.BIND_DEVICE_ADMIN"
-        }
-        val overlay = "android.permission.SYSTEM_ALERT_WINDOW" in requested
-        val canInstallPackages = "android.permission.REQUEST_INSTALL_PACKAGES" in requested
-        val smsGroup = "android.permission.READ_SMS" in requested &&
-            "android.permission.SEND_SMS" in requested
-        val debuggable = (app.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-
-        val reasons = mutableListOf<String>()
-        var score = 0
-
-        // Normal permissions and an unknown installer are not threats by themselves.
-        // Alert only on unusual combinations or development builds.
-        if (accessibility && overlay && canInstallPackages) {
-            reasons.add("Сочетание специальных возможностей, наложения окон и установки APK")
-            score += 9
-        }
-        if (accessibility && smsGroup && canInstallPackages) {
-            reasons.add("Сочетание доступа к SMS, специальных возможностей и установки APK")
-            score += 9
-        }
-        if (deviceAdmin && overlay && canInstallPackages) {
-            reasons.add("Сочетание прав администратора, наложения окон и установки APK")
-            score += 8
-        }
-        if (debuggable) {
-            reasons.add("Приложение собрано в режиме отладки")
-            score += 2
-        }
-
-        if (reasons.isEmpty()) return null
-
-        val label = try {
-            packageManager.getApplicationLabel(app).toString()
-        } catch (_: Exception) {
-            app.packageName
-        }
-        return AppFinding(label, app.packageName, reasons, score)
+        val finding = ThreatEngine.assessInstalledApp(packageManager, app, info) ?: return null
+        return AppFinding(
+            finding.label,
+            finding.packageName,
+            finding.reasons,
+            finding.score
+        )
     }
 
     private fun chooseFile() {
@@ -731,6 +805,9 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_AUTO_SCAN_NOTIFICATIONS) {
+            showTab(currentTab)
+        }
         if (requestCode == REQUEST_NOTIFICATIONS && pendingMonitoringStart) {
             pendingMonitoringStart = false
             val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
@@ -1502,6 +1579,8 @@ class MainActivity : Activity() {
         private const val KEY_QUARANTINE = "quarantine_json"
         private const val KEY_MONITOR_URI = "monitor_tree_uri"
         private const val KEY_MONITOR_ACTIVE = "monitor_active"
+        private const val KEY_AUTO_SCAN_ENABLED = "auto_scan_enabled"
+        private const val REQUEST_AUTO_SCAN_NOTIFICATIONS = 2045
         private const val REQUEST_FILE = 2041
         private const val REQUEST_EXPORT = 2042
         private const val REQUEST_FOLDER = 2043
