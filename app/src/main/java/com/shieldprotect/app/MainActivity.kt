@@ -16,6 +16,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.os.Build
+import android.os.Environment
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -100,6 +101,17 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.rgb(5, 16, 31)
         window.navigationBarColor = Color.rgb(5, 16, 31)
         buildAppShell()
+        maybePromptAllFilesAccess()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (this::contentHost.isInitialized) {
+            if (preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)) {
+                ScanScheduler.enable(this)
+            }
+            showTab(currentTab)
+        }
     }
 
     override fun onDestroy() {
@@ -265,6 +277,8 @@ class MainActivity : Activity() {
         buildAutoScanPanel(page)
         page.addView(space(12))
         buildIntelligencePanel(page)
+        page.addView(space(10))
+        buildStorageAccessPanel(page)
 
         page.addView(space(18))
         page.addView(text("Быстрый доступ", 18f, Color.WHITE, true))
@@ -304,6 +318,8 @@ class MainActivity : Activity() {
         buildAutoScanPanel(page)
         page.addView(space(9))
         buildIntelligencePanel(page)
+        page.addView(space(9))
+        buildStorageAccessPanel(page)
         page.addView(space(14))
 
         page.addView(text("Проверка устройства", 18f, Color.WHITE, true))
@@ -397,7 +413,7 @@ class MainActivity : Activity() {
         box.addView(header)
         box.addView(space(8))
         box.addView(text(
-            if (enabled) "Плановая проверка каждые 6 часов и дополнительная проверка после установки или обновления приложения."
+            if (enabled) "Приложения проверяются примерно каждые 6 часов; общие файлы — раз в сутки при выданном доступе. После установки приложения запускается дополнительная проверка."
             else "Включи плановые проверки установленных приложений. Проверка выполняется локально.",
             11.5f, 0xFFD0DFEF.toInt()
         ))
@@ -421,6 +437,128 @@ class MainActivity : Activity() {
                 .setPositiveButton("ОК") { _, _ -> showTab(currentTab) }
                 .show()
         }, fullWidth())
+        page.addView(box)
+    }
+
+    private fun hasAllFilesAccess(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+    }
+
+    private fun maybePromptAllFilesAccess() {
+        if (hasAllFilesAccess()) return
+        if (preferences.getBoolean(KEY_FILE_ACCESS_PROMPT_SHOWN, false)) return
+        preferences.edit().putBoolean(KEY_FILE_ACCESS_PROMPT_SHOWN, true).apply()
+
+        window.decorView.post {
+            if (isFinishing || isDestroyed) return@post
+            AlertDialog.Builder(this)
+                .setTitle("Разрешить доступ к файлам?")
+                .setMessage(
+                    "Для поиска APK в общей памяти телефона Shield Protect может запросить системное разрешение «Доступ ко всем файлам». Приложение использует его для локального сканирования APK. Содержимое файлов не отправляется на сервер.\n\n" +
+                        "Можно отказаться: выбор отдельных файлов и папок останется доступен."
+                )
+                .setPositiveButton("Открыть настройки") { _, _ -> openAllFilesAccessSettings() }
+                .setNegativeButton("Позже", null)
+                .show()
+        }
+    }
+
+    private fun openAllFilesAccessSettings() {
+        if (hasAllFilesAccess()) {
+            showTab(currentTab)
+            return
+        }
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            } catch (_: Exception) {
+                AlertDialog.Builder(this)
+                    .setTitle("Настройка доступа недоступна")
+                    .setMessage("Открой настройки телефона → Приложения → Специальный доступ → Доступ ко всем файлам → Shield Protect.")
+                    .setPositiveButton("ОК", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun buildStorageAccessPanel(page: LinearLayout) {
+        val granted = hasAllFilesAccess()
+        val lastScan = preferences.getLong(SharedStorageScanWorker.KEY_LAST_SCAN, 0L)
+        val summary = preferences.getString(
+            SharedStorageScanWorker.KEY_LAST_SUMMARY,
+            "Сканирование общей памяти ещё не запускалось."
+        ) ?: "Сканирование общей памяти ещё не запускалось."
+        val lastText = if (lastScan > 0L) formatDate(lastScan) else "Пока нет данных"
+
+        val box = card()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(
+            text("ДОСТУП К ФАЙЛАМ", 10f, 0xFF8EE6C7.toInt(), true),
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        val badge = TextView(this).apply {
+            text = if (granted) "РАЗРЕШЁН" else "НЕ ВЫДАН"
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (granted) 0xFF8EE6C7.toInt() else 0xFFFFC078.toInt())
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = rounded(
+                if (granted) 0xFF12352F.toInt() else 0xFF46331C.toInt(),
+                if (granted) 0xFF1F6859.toInt() else 0xFF805A2A.toInt(),
+                20
+            )
+        }
+        header.addView(badge)
+        box.addView(header)
+        box.addView(space(7))
+        box.addView(text(
+            if (granted) {
+                "Разрешён просмотр общей памяти. Shield Protect ищет APK в доступных пользовательских папках. Приватные каталоги других приложений Android не доступны."
+            } else {
+                "Для автоматического поиска APK в общей памяти можно разрешить доступ в системных настройках. Выбор отдельных файлов и папок работает и без этого доступа."
+            },
+            11.5f, 0xFFD0DFEF.toInt()
+        ))
+        box.addView(space(7))
+        box.addView(text("Последняя проверка: $lastText", 10.5f, 0xFF9FB5CB.toInt()))
+        box.addView(text(summary, 10.5f, 0xFFB8C9DC.toInt()))
+        box.addView(space(9))
+        box.addView(actionButton(
+            if (granted) "Сканировать APK в общей памяти" else "Предоставить доступ к файлам",
+            granted
+        ) {
+            if (hasAllFilesAccess()) {
+                ScanScheduler.scanSharedStorageNow(this)
+                saveHistory(
+                    "Файлы",
+                    "Сканирование общей памяти",
+                    "Поставлено в очередь",
+                    "Проверка APK в доступных общих папках. Android может отложить фоновую задачу."
+                )
+                AlertDialog.Builder(this)
+                    .setTitle("Сканирование поставлено в очередь")
+                    .setMessage("Shield Protect проверит доступные APK в общей памяти. На время проверки приложение не устанавливает и не запускает файлы.")
+                    .setPositiveButton("ОК") { _, _ -> showTab(currentTab) }
+                    .show()
+            } else {
+                openAllFilesAccessSettings()
+            }
+        }, fullWidth())
+        if (!granted) {
+            box.addView(space(5))
+            box.addView(smallButton("Выбрать только одну папку") {
+                chooseMonitorFolder()
+            }, fullWidth())
+        }
         page.addView(box)
     }
 
@@ -1585,6 +1723,7 @@ class MainActivity : Activity() {
         private const val KEY_MONITOR_URI = "monitor_tree_uri"
         private const val KEY_MONITOR_ACTIVE = "monitor_active"
         private const val KEY_AUTO_SCAN_ENABLED = "auto_scan_enabled"
+        private const val KEY_FILE_ACCESS_PROMPT_SHOWN = "file_access_prompt_shown"
         private const val REQUEST_AUTO_SCAN_NOTIFICATIONS = 2045
         private const val REQUEST_FILE = 2041
         private const val REQUEST_EXPORT = 2042
