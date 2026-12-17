@@ -452,6 +452,65 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun actionPanel(
+        page: LinearLayout,
+        number: String,
+        title: String,
+        description: String,
+        action: String,
+        primary: Boolean,
+        onClick: () -> Unit
+    ) {
+        val panel = card()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(text(number, 11f, UI_ACCENT, true))
+        header.addView(spaceHorizontal(9))
+        header.addView(text(title, 15f, UI_TEXT, true))
+        panel.addView(header)
+        panel.addView(space(7))
+        panel.addView(text(description, 11.5f, UI_MUTED))
+        panel.addView(space(11))
+        panel.addView(actionButton(action, primary, onClick), fullWidth())
+        page.addView(panel)
+    }
+
+    private fun emptyState(page: LinearLayout, glyph: String, title: String, description: String) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(22), dp(25), dp(22), dp(25))
+            background = rounded(UI_SURFACE, UI_BORDER, 20)
+        }
+        val icon = TextView(this).apply {
+            text = glyph
+            gravity = Gravity.CENTER
+            textSize = 30f
+            setTextColor(UI_ACCENT)
+            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 24)
+        }
+        box.addView(icon, LinearLayout.LayoutParams(dp(62), dp(62)))
+        box.addView(space(12))
+        box.addView(text(title, 15f, UI_TEXT, true))
+        box.addView(space(5))
+        box.addView(text(description, 11f, UI_MUTED).apply { gravity = Gravity.CENTER })
+        page.addView(box)
+    }
+
+    private fun showQueuedScanDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Сканирование поставлено в очередь")
+            .setMessage("Android запустит локальную проверку APK в общей памяти. Файлы не устанавливаются и не запускаются.")
+            .setPositiveButton("ОК") { _, _ -> showTab(currentTab) }
+            .show()
+    }
+
+    private fun spaceHorizontal(widthDp: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(widthDp), 1)
+    }
+
     private fun buildAutoScanPanel(page: LinearLayout) {
         val enabled = preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)
         val lastScan = preferences.getLong(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SCAN, 0L)
@@ -459,24 +518,22 @@ class MainActivity : Activity() {
             ScheduledSecurityScanWorker.KEY_AUTO_LAST_SUMMARY,
             "Автоматические проверки ещё не запускались."
         ) ?: "Автоматические проверки ещё не запускались."
-        val lastText = if (lastScan > 0L) {
-            SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(lastScan))
-        } else {
-            "Пока нет данных"
-        }
+        val lastText = if (lastScan > 0L) formatDate(lastScan) else "Пока нет данных"
 
         val box = card()
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(text("АВТОМАТИЧЕСКОЕ СКАНИРОВАНИЕ", 10f, 0xFF8EE6C7.toInt(), true),
-            LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(
+            text("АВТОМАТИЧЕСКОЕ СКАНИРОВАНИЕ", 10f, UI_ACCENT, true),
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
         val status = TextView(this).apply {
             text = if (enabled) "ВКЛЮЧЕНО" else "ВЫКЛЮЧЕНО"
             textSize = 9f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (enabled) 0xFF8EE6C7.toInt() else 0xFFFFC078.toInt())
+            setTextColor(if (enabled) 0xFF8FE5DB.toInt() else 0xFFFFC078.toInt())
             setPadding(dp(8), dp(5), dp(8), dp(5))
             background = rounded(
                 if (enabled) 0xFF12352F.toInt() else 0xFF46331C.toInt(),
@@ -488,13 +545,13 @@ class MainActivity : Activity() {
         box.addView(header)
         box.addView(space(8))
         box.addView(text(
-            if (enabled) "Приложения проверяются примерно каждые 6 часов; общие файлы — раз в сутки при выданном доступе. После установки приложения запускается дополнительная проверка."
-            else "Включи плановые проверки установленных приложений. Проверка выполняется локально.",
-            11.5f, 0xFFD0DFEF.toInt()
+            if (enabled) "Приложения проверяются примерно каждые 6 часов; общая память — раз в сутки при выданном доступе."
+            else "Включи локальные плановые проверки. Android может переносить время запуска ради экономии батареи.",
+            11.5f, UI_MUTED
         ))
         box.addView(space(8))
-        box.addView(text("Последний запуск: $lastText", 10.5f, 0xFF9FB5CB.toInt()))
-        box.addView(text(summary, 11f, 0xFFB8C9DC.toInt()))
+        box.addView(text("Последний запуск: $lastText", 10.5f, UI_MUTED))
+        box.addView(text(summary, 11f, UI_TEXT))
         box.addView(space(9))
         box.addView(actionButton(
             if (enabled) "Отключить автосканирование" else "Включить автосканирование",
@@ -505,12 +562,13 @@ class MainActivity : Activity() {
         box.addView(space(6))
         box.addView(smallButton("Проверить сейчас") {
             ScanScheduler.runNow(this)
-            saveHistory("Автоскан", "Ручной запуск фоновой проверки", "Запущена задача WorkManager", "Результат появится после выполнения Android-задачи.")
-            AlertDialog.Builder(this)
-                .setTitle("Проверка поставлена в очередь")
-                .setMessage("Android запустит локальную проверку в ближайшее время. Фоновая задача может быть отложена системой.")
-                .setPositiveButton("ОК") { _, _ -> showTab(currentTab) }
-                .show()
+            saveHistory(
+                "Автоскан",
+                "Ручной запуск фоновой проверки",
+                "Запущена задача WorkManager",
+                "Результат появится после выполнения Android-задачи."
+            )
+            showQueuedScanDialog()
         }, fullWidth())
         page.addView(box)
     }
@@ -576,15 +634,13 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(
-            text("ДОСТУП К ФАЙЛАМ", 10f, 0xFF8EE6C7.toInt(), true),
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
+        header.addView(text("ДОСТУП К ФАЙЛАМ", 10f, UI_ACCENT, true),
+            LinearLayout.LayoutParams(0, -2, 1f))
         val badge = TextView(this).apply {
             text = if (granted) "РАЗРЕШЁН" else "НЕ ВЫДАН"
             textSize = 9f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (granted) 0xFF8EE6C7.toInt() else 0xFFFFC078.toInt())
+            setTextColor(if (granted) 0xFF8FE5DB.toInt() else 0xFFFFC078.toInt())
             setPadding(dp(8), dp(5), dp(8), dp(5))
             background = rounded(
                 if (granted) 0xFF12352F.toInt() else 0xFF46331C.toInt(),
@@ -597,15 +653,15 @@ class MainActivity : Activity() {
         box.addView(space(7))
         box.addView(text(
             if (granted) {
-                "Разрешён просмотр общей памяти. Shield Protect ищет APK в доступных пользовательских папках. Приватные каталоги других приложений Android не доступны."
+                "Доступ к общей памяти выдан. Доступны пользовательские папки; приватные каталоги других приложений остаются закрыты."
             } else {
-                "Для автоматического поиска APK в общей памяти можно разрешить доступ в системных настройках. Выбор отдельных файлов и папок работает и без этого доступа."
+                "Можно выдать специальный доступ Android для поиска APK в общей памяти. Выбор отдельных файлов и папок работает и без него."
             },
-            11.5f, 0xFFD0DFEF.toInt()
+            11.5f, UI_MUTED
         ))
         box.addView(space(7))
-        box.addView(text("Последняя проверка: $lastText", 10.5f, 0xFF9FB5CB.toInt()))
-        box.addView(text(summary, 10.5f, 0xFFB8C9DC.toInt()))
+        box.addView(text("Последняя проверка: $lastText", 10.5f, UI_MUTED))
+        box.addView(text(summary, 10.5f, UI_TEXT))
         box.addView(space(9))
         box.addView(actionButton(
             if (granted) "Сканировать APK в общей памяти" else "Предоставить доступ к файлам",
@@ -613,20 +669,9 @@ class MainActivity : Activity() {
         ) {
             if (hasAllFilesAccess()) {
                 ScanScheduler.scanSharedStorageNow(this)
-                saveHistory(
-                    "Файлы",
-                    "Сканирование общей памяти",
-                    "Поставлено в очередь",
-                    "Проверка APK в доступных общих папках. Android может отложить фоновую задачу."
-                )
-                AlertDialog.Builder(this)
-                    .setTitle("Сканирование поставлено в очередь")
-                    .setMessage("Shield Protect проверит доступные APK в общей памяти. На время проверки приложение не устанавливает и не запускает файлы.")
-                    .setPositiveButton("ОК") { _, _ -> showTab(currentTab) }
-                    .show()
-            } else {
-                openAllFilesAccessSettings()
-            }
+                saveHistory("Файлы", "Сканирование общей памяти", "Поставлено в очередь", "")
+                showQueuedScanDialog()
+            } else openAllFilesAccessSettings()
         }, fullWidth())
         if (!granted) {
             box.addView(space(5))
@@ -786,12 +831,12 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(text(title, 13f, Color.WHITE, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(text(title, 13f, UI_TEXT, true), LinearLayout.LayoutParams(0, -2, 1f))
         val badge = TextView(this).apply {
             text = if (okay) "НОРМА" else "ПРОВЕРИТЬ"
             textSize = 9f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (okay) 0xFF8EE6C7.toInt() else 0xFFFFC078.toInt())
+            setTextColor(if (okay) 0xFF8FE5DB.toInt() else 0xFFFFC078.toInt())
             setPadding(dp(8), dp(5), dp(8), dp(5))
             background = rounded(
                 if (okay) 0xFF12352F.toInt() else 0xFF46331C.toInt(),
@@ -802,7 +847,7 @@ class MainActivity : Activity() {
         header.addView(badge)
         box.addView(header)
         box.addView(space(6))
-        box.addView(text(detail, 11.5f, 0xFFB8C9DC.toInt()))
+        box.addView(text(detail, 11.5f, UI_MUTED))
         page.addView(box)
     }
 
@@ -1574,45 +1619,15 @@ class MainActivity : Activity() {
     private fun historyCard(entry: HistoryEntry): LinearLayout {
         val box = card()
         box.addView(text(entry.category.uppercase(Locale.getDefault()) + " · " + formatDate(entry.time),
-            9.5f, 0xFF82DCC0.toInt(), true))
+            9.5f, UI_ACCENT, true))
         box.addView(space(5))
-        box.addView(text(entry.title, 14f, Color.WHITE, true))
+        box.addView(text(entry.title, 14f, UI_TEXT, true))
         box.addView(space(4))
-        box.addView(text(entry.outcome, 12f, 0xFFD0DFEF.toInt()))
+        box.addView(text(entry.outcome, 12f, UI_TEXT))
         if (entry.details.isNotBlank()) {
             box.addView(space(5))
-            box.addView(text(entry.details, 10.5f, 0xFF9FB5CB.toInt()))
+            box.addView(text(entry.details, 10.5f, UI_MUTED))
         }
-        return box
-    }
-
-    private fun appFindingCard(finding: AppFinding): LinearLayout {
-        val box = card()
-        val badge = when {
-            finding.score >= 8 -> "ВЫСОКИЙ ИНДИКАТОР"
-            finding.score >= 4 -> "ПРОВЕРИТЬ"
-            else -> "НИЗКИЙ ИНДИКАТОР"
-        }
-        val color = if (finding.score >= 8) 0xFFFF7777.toInt()
-            else if (finding.score >= 4) 0xFFFFC078.toInt() else 0xFF8CCBFF.toInt()
-        box.addView(text(badge, 10f, color, true))
-        box.addView(space(5))
-        box.addView(text(finding.label, 14f, Color.WHITE, true))
-        box.addView(space(4))
-        box.addView(text(finding.packageName, 10f, 0xFF8EAAC5.toInt()))
-        box.addView(space(7))
-        finding.reasons.forEach {
-            box.addView(text("•  $it", 11.5f, 0xFFD2DFEC.toInt()))
-        }
-        box.addView(space(7))
-        box.addView(smallButton("Открыть настройки приложения") {
-            try {
-                startActivity(Intent(
-                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.parse("package:" + finding.packageName)
-                ))
-            } catch (_: Exception) { }
-        }, fullWidth())
         return box
     }
 
