@@ -251,7 +251,7 @@ class MainActivity : Activity() {
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
 
         val version = TextView(this).apply {
-            text = "v1.7"
+            text = "v1.8"
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_ACCENT)
@@ -943,7 +943,7 @@ class MainActivity : Activity() {
         box.addView(text("Объяснимый анализ угроз", 15f, Color.WHITE, true))
         box.addView(space(5))
         box.addView(text(
-            "Локальный движок сравнивает сочетания функций приложения и показывает причины оценки. Обычные разрешения и неизвестный магазин не считаются угрозой сами по себе. Нейросетевая модель пока не подключена: мы не называем правила искусственным интеллектом и не выдаём неподтверждённые догадки за обнаруженный вирус.",
+            "Офлайн-правила дополнены обученной ML-моделью, которая оценивает только разрешения из манифеста APK. Оба механизма показывают сигналы для ручной проверки, а не гарантированный вердикт о вирусе.",
             11.5f, 0xFFB8C9DC.toInt()
         ))
         page.addView(box)
@@ -974,16 +974,36 @@ class MainActivity : Activity() {
         ))
         page.addView(engine)
 
-        val model = card()
-        model.addView(text("ML-МОДЕЛЬ", 10f, UI_MUTED, true))
-        model.addView(space(6))
-        model.addView(text("Не подключена", 16f, UI_TEXT, true))
-        model.addView(space(5))
-        model.addView(text(
-            "Для настоящего AI необходимы проверенная обученная модель и совместимый анализатор признаков APK. Пока мы не показываем эвристики как нейросетевые результаты.",
+        val loadedModel = PermissionMlModel.get(this)
+        val modelCard = card()
+        modelCard.addView(text("ML-МОДЕЛЬ", 10f, UI_ACCENT, true))
+        modelCard.addView(space(6))
+        modelCard.addView(text(
+            if (loadedModel != null) "Подключена · работает офлайн" else "Не удалось загрузить модель",
+            16f, UI_TEXT, true
+        ))
+        modelCard.addView(space(5))
+        modelCard.addView(text(
+            if (loadedModel != null) {
+                "Логистическая регрессия обучена на ${loadedModel.trainingSamples} примерах TUANDROMD. Используются ${loadedModel.featureCount} признака разрешений из манифеста APK. Порог сигнала: ${loadedModel.thresholdPercent}/100."
+            } else {
+                "Файл модели отсутствует или повреждён. В этом случае остаётся доступен локальный движок правил."
+            },
             11.5f, UI_MUTED
         ))
-        page.addView(model)
+        if (loadedModel?.validationAccuracyPercent != null) {
+            modelCard.addView(space(6))
+            modelCard.addView(text(
+                "Отложенная проверка учебного набора: accuracy ${loadedModel.validationAccuracyPercent}% · precision ${loadedModel.validationPrecisionPercent}% · recall ${loadedModel.validationRecallPercent}% · F1 ${loadedModel.validationF1Percent}%. Это не гарантия точности на современных приложениях.",
+                10.5f, UI_MUTED
+            ))
+        }
+        modelCard.addView(space(6))
+        modelCard.addView(text(
+            "Модель анализирует только объявленные разрешения. Она не читает API-вызовы или поведение во время работы; её балл не является реальной вероятностью заражения.",
+            10.5f, UI_MUTED
+        ))
+        page.addView(modelCard)
 
         val signatures = card()
         signatures.addView(text("БАЗА СИГНАТУР", 10f, UI_MUTED, true))
@@ -1064,7 +1084,7 @@ class MainActivity : Activity() {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
         page.addView(space(14))
-        page.addView(text("Shield Protect 1.7 · Локальная обработка", 10.5f, UI_MUTED))
+        page.addView(text("Shield Protect 1.8 · Локальная обработка", 10.5f, UI_MUTED))
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
@@ -1453,7 +1473,12 @@ class MainActivity : Activity() {
     }
 
     private fun evaluateInstalledApp(info: PackageInfo, app: ApplicationInfo): AppFinding? {
-        val finding = ThreatEngine.assessInstalledApp(packageManager, app, info) ?: return null
+        val finding = ThreatEngine.assessInstalledApp(
+            packageManager,
+            app,
+            info,
+            PermissionMlModel.get(this)
+        ) ?: return null
         return AppFinding(
             finding.label,
             finding.packageName,
@@ -1695,6 +1720,16 @@ class MainActivity : Activity() {
                     if (exportedCount > 12) {
                         reasons.add("Много экспортируемых компонентов ($exportedCount); проверь назначение")
                         score += 1
+                    }
+
+                    val mlPrediction = PermissionMlModel.get(this)?.predict(requested)
+                    if (mlPrediction != null) {
+                        reasons.add(
+                            "ML-модель разрешений: ${mlPrediction.scorePercent}/100 " +
+                                "(порог предупреждения ${mlPrediction.thresholdPercent}/100). " +
+                                "Это оценка по манифесту, а не подтверждение вредоносности."
+                        )
+                        if (mlPrediction.aboveThreshold) score = maxOf(score, 8)
                     }
 
                     val knownHashMatch = hash.uppercase(Locale.ROOT) in knownMaliciousSha256
