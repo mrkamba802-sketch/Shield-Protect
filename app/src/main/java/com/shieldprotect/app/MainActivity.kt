@@ -1618,20 +1618,23 @@ class MainActivity : Activity() {
 
     private fun statCard(label: String, value: String, footer: String): Pair<LinearLayout, TextView> {
         val box = card()
-        box.addView(text(label, 9.5f, 0xFF8FAAC6.toInt(), true))
+        box.addView(text(label, 9.5f, UI_MUTED, true))
         box.addView(space(5))
-        val number = text(value, 24f, Color.WHITE, true)
+        val number = text(value, 25f, UI_TEXT, true)
         box.addView(number)
         box.addView(space(3))
-        box.addView(text(footer, 10.5f, 0xFF9FB5CB.toInt()))
+        box.addView(text(footer, 10f, UI_MUTED))
         return Pair(box, number)
     }
 
     private fun progressCard(label: String): LinearLayout {
         val box = card()
-        box.addView(text(label, 12f, Color.WHITE, true))
-        box.addView(space(7))
-        box.addView(ProgressBar(this).apply { isIndeterminate = true })
+        box.addView(text(label, 12f, UI_TEXT, true))
+        box.addView(space(8))
+        box.addView(ProgressBar(this).apply {
+            isIndeterminate = true
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(UI_ACCENT)
+        })
         return box
     }
 
@@ -1644,19 +1647,16 @@ class MainActivity : Activity() {
         return Button(this).apply {
             text = label
             isAllCaps = false
-            textSize = 13.5f
+            textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            minHeight = dp(53)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                if (primary) intArrayOf(0xFF087FC4.toInt(), 0xFF075A9D.toInt())
-                else intArrayOf(0xFF183B5D.toInt(), 0xFF102A46.toInt())
-            ).apply {
-                cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), if (primary) 0xFF35A7E6.toInt() else 0xFF315574.toInt())
-            }
-            setPadding(dp(12), dp(9), dp(12), dp(9))
+            setTextColor(if (primary) Color.WHITE else UI_TEXT)
+            minHeight = dp(49)
+            background = rounded(
+                if (primary) UI_ACCENT_DEEP else UI_BUTTON,
+                if (primary) UI_ACCENT_STROKE else UI_BORDER,
+                14
+            )
+            setPadding(dp(12), dp(7), dp(12), dp(7))
             isEnabled = !isBusy
             setOnClickListener { onClick() }
         }
@@ -1674,9 +1674,10 @@ class MainActivity : Activity() {
             text = label
             isAllCaps = false
             textSize = 10.5f
-            setTextColor(0xFFBBDCF4.toInt())
-            minHeight = dp(39)
-            background = rounded(0xFF142E49.toInt(), 0xFF315574.toInt(), 11)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(UI_ACCENT)
+            minHeight = dp(38)
+            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 12)
             setOnClickListener { onClick() }
         }
         if (params != null) button.layoutParams = params
@@ -1685,17 +1686,17 @@ class MainActivity : Activity() {
 
     private fun messageCard(title: String, body: String): LinearLayout {
         val box = card()
-        box.addView(text(title, 13.5f, Color.WHITE, true))
-        box.addView(space(5))
-        box.addView(text(body, 11.5f, 0xFFB8C9DC.toInt()))
+        box.addView(text(title, 13f, UI_TEXT, true))
+        box.addView(space(6))
+        box.addView(text(body, 11.5f, UI_MUTED))
         return box
     }
 
     private fun card(): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(13), dp(14), dp(13))
-            background = rounded(0xFF0D223A.toInt(), 0xFF1E3D5A.toInt(), 16)
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+            background = rounded(UI_SURFACE, UI_BORDER, 18)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1710,23 +1711,6 @@ class MainActivity : Activity() {
             if (bold) typeface = Typeface.DEFAULT_BOLD
             setLineSpacing(dp(2).toFloat(), 1f)
         }
-
-    private fun rounded(fill: Int, stroke: Int, radiusDp: Int): GradientDrawable =
-        GradientDrawable().apply {
-            setColor(fill)
-            cornerRadius = dp(radiusDp).toFloat()
-            if (stroke != 0) setStroke(dp(1), stroke)
-        }
-
-    private fun space(heightDp: Int): View = View(this).apply {
-        layoutParams = LinearLayout.LayoutParams(1, dp(heightDp))
-    }
-
-    private fun fullWidth(): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
 
     private fun formatDate(time: Long): String =
         SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(time))
