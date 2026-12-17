@@ -38,8 +38,10 @@ object ScanScheduler {
     }
 
     fun disable(context: Context) {
-        WorkManager.getInstance(context.applicationContext)
-            .cancelUniqueWork(PERIODIC_WORK_NAME)
+        WorkManager.getInstance(context.applicationContext).apply {
+            cancelUniqueWork(PERIODIC_WORK_NAME)
+            cancelUniqueWork(MANUAL_WORK_NAME)
+        }
     }
 
     fun runNow(context: Context) {
