@@ -108,6 +108,22 @@ class AppLockAccessibilityService : AccessibilityService() {
         // while the user is entering the PIN.
         if (overlayView != null) return
 
+        // Only window-state events indicate a foreground change. Preserve the
+        // current authorization through IME, System UI and permission-dialog events,
+        // but begin ending it when another real app or system screen takes focus.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            lastForegroundPackage = activePackage
+            val currentUnlocked = prefs.getString(
+                AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE,
+                null
+            )
+            if (currentUnlocked != null && activePackage != currentUnlocked &&
+                !isTransientPackage(activePackage)
+            ) {
+                scheduleAppUnlockReset(currentUnlocked)
+            }
+        }
+
         // Track uninstall sessions independently from app-launch sessions.
         // Settings/installer windows can change their visible labels several times
         // during one removal flow; a successful PIN must survive those changes.
@@ -133,7 +149,11 @@ class AppLockAccessibilityService : AccessibilityService() {
             // Do not revoke authorization just because the installer temporarily
             // stops exposing the app name or the word "uninstall" in its UI tree.
             if (activeUninstallTarget != null) return
-        } else if (activeUninstallTarget != null && !isTransientPackage(activePackage)) {
+        } else if (
+            activeUninstallTarget != null &&
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            !isTransientPackage(activePackage)
+        ) {
             scheduleUninstallReset(activeUninstallTarget!!)
         }
 
@@ -148,10 +168,14 @@ class AppLockAccessibilityService : AccessibilityService() {
         // Content-change events from menus/dialogs within the same app must not
         // end the authorized session.
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        lastForegroundPackage = activePackage
 
         if (activePackage in selected) {
             cancelPendingAppUnlockReset()
+            if (activeUninstallTarget != null) {
+                cancelPendingUninstallReset()
+                activeUninstallTarget = null
+                uninstallAuthorizedTarget = null
+            }
             if (unlocked == activePackage) {
                 targetPackage = activePackage
                 return
@@ -167,14 +191,8 @@ class AppLockAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Leave a small transition window for launcher/app-switch animations.
-        // If the protected app becomes foreground again before it expires, keep
-        // the same authorization. Otherwise this is a genuine app exit.
-        if (unlocked != null && activePackage != unlocked &&
-            !isTransientPackage(activePackage)
-        ) {
-            scheduleAppUnlockReset(unlocked)
-        }
+        // The reset was already scheduled above from a window-state change.
+        // Re-entry into the protected app cancels it in the selected-package branch.
     }
 
     private fun isTransientPackage(activePackage: String): Boolean {
