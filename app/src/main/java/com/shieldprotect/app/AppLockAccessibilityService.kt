@@ -92,9 +92,7 @@ class AppLockAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val activePackage = event?.packageName?.toString() ?: return
-        if (activePackage == packageName || isInputMethod(activePackage) ||
-            activePackage == "com.android.systemui"
-        ) return
+        if (isInputMethod(activePackage) || activePackage == "com.android.systemui") return
 
         val selected = prefs.getStringSet(
             AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
