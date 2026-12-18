@@ -27,7 +27,10 @@ import android.os.Environment
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.text.InputFilter
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -64,6 +67,7 @@ class MainActivity : Activity() {
     private var appLockEnabled = false
     private var appLocked = false
     private var authenticationInProgress = false
+    private var pinVerificationInProgress = false
     private val secureVault by lazy { SecureVault(noBackupFilesDir) }
 
     private var appFindings: List<AppFinding> = emptyList()
@@ -111,8 +115,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         SecureVault.cleanupTemporaryFiles(cacheDir)
-        appLockEnabled = preferences.getBoolean(KEY_APP_LOCK_ENABLED, false)
-        appLocked = appLockEnabled
+        appLockEnabled = true
+        appLocked = true
+        preferences.edit().putBoolean(KEY_APP_LOCK_ENABLED, true).apply()
+        refreshDefaultAppLaunchTargets()
         // Sensitive screens must not appear in screenshots or recents previews.
         window.setFlags(
             android.view.WindowManager.LayoutParams.FLAG_SECURE,
@@ -311,7 +317,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.12"
+            text = "1.13"
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
@@ -939,7 +945,7 @@ class MainActivity : Activity() {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
         page.addView(space(8))
-        page.addView(text("Shield Protect 1.12", 10f, UI_MUTED))
+        page.addView(text("Shield Protect 1.13", 10f, UI_MUTED))
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
@@ -1642,56 +1648,164 @@ class MainActivity : Activity() {
         }
     }
 
+
     private fun showAppLockScreen() {
         if (!appLocked || !this::contentHost.isInitialized) return
         contentHost.removeAllViews()
+        pinVerificationInProgress = false
 
-        val lockPanel = LinearLayout(this).apply {
+        val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(28), dp(28), dp(28), dp(28))
-            background = rounded(UI_BACKGROUND, UI_BORDER, 22)
+            setPadding(dp(22), dp(24), dp(22), dp(24))
+            setBackgroundColor(UI_BACKGROUND)
         }
-        lockPanel.addView(text("SHIELD PROTECT", 12f, UI_ACCENT, true))
-        lockPanel.addView(space(12))
-        lockPanel.addView(text("Приложение заблокировано", 22f, UI_TEXT, true))
-        lockPanel.addView(space(8))
-        lockPanel.addView(text(
-            "Подтверди личность системным способом Android, чтобы открыть личные данные и настройки.",
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(23), dp(25), dp(23), dp(24))
+            background = rounded(UI_SURFACE, UI_ACCENT_STROKE, 25)
+            elevation = dp(8).toFloat()
+        }
+        val logo = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            contentDescription = "Shield Protect"
+        }
+        panel.addView(logo, LinearLayout.LayoutParams(dp(62), dp(62)))
+        panel.addView(space(15))
+        panel.addView(text("SHIELD PROTECT", 10f, UI_ACCENT, true).apply {
+            gravity = Gravity.CENTER
+        })
+        panel.addView(space(8))
+        panel.addView(text("Приложение заблокировано", 21f, UI_TEXT, true).apply {
+            gravity = Gravity.CENTER
+        })
+        panel.addView(space(6))
+        panel.addView(text(
+            "Введи PIN приложения, чтобы продолжить",
             12f, UI_MUTED
+        ).apply { gravity = Gravity.CENTER })
+        panel.addView(space(19))
+
+        val pinInput = EditText(this).apply {
+            hint = "Шестизначный PIN"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(6))
+            maxLines = 1
+            setSingleLine(true)
+            setTextColor(UI_TEXT)
+            setHintTextColor(UI_MUTED)
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            background = rounded(UI_BACKGROUND, UI_BORDER, 15)
+        }
+        panel.addView(pinInput, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(54)
         ))
-        lockPanel.addView(space(18))
-        lockPanel.addView(actionButton("Разблокировать", true) {
-            authenticateUser(
-                "Разблокировка Shield Protect",
-                "Подтверди личность сильной биометрией или PIN-кодом, паролем либо графическим ключом телефона",
-                onSuccess = {
-                    appLocked = false
-                    saveHistory("Защита приложения", "Вход в Shield Protect", "Разблокировано", "Системная проверка личности пройдена.")
-                    showTab(currentTab)
-                },
-                onError = { message ->
-                    saveHistory("Защита приложения", "Попытка разблокировки", "Не подтверждена", "")
-                    AlertDialog.Builder(this)
-                        .setTitle("Приложение осталось заблокировано")
-                        .setMessage(message)
-                        .setPositiveButton("Повторить") { _, _ -> showAppLockScreen() }
-                        .setNegativeButton("Закрыть", null)
-                        .show()
+        panel.addView(space(7))
+
+        val errorLabel = text("", 11f, UI_WARNING).apply {
+            gravity = Gravity.CENTER
+        }
+        panel.addView(errorLabel)
+        panel.addView(space(8))
+
+        val unlockButton = actionButton("Открыть Shield Protect", true) {
+            if (pinVerificationInProgress) return@actionButton
+            val candidate = pinInput.text.toString().toCharArray()
+            pinInput.text?.clear()
+            if (candidate.size != 6) {
+                candidate.fill('\u0000')
+                errorLabel.text = "Введи шестизначный PIN"
+                return@actionButton
+            }
+            pinVerificationInProgress = true
+            unlockButtonState(unlockButton = null, enabled = false)
+            unlockButtonLabel(unlockButton = null, label = "Проверка…")
+            thread(name = "shield-main-app-pin") {
+                val accepted = AppLaunchLockPin.verify(candidate)
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || !appLocked) return@runOnUiThread
+                    pinVerificationInProgress = false
+                    if (accepted) {
+                        appLocked = false
+                        saveHistory(
+                            "Защита приложения",
+                            "Вход в Shield Protect",
+                            "Разблокировано",
+                            "Проверка PIN приложения пройдена."
+                        )
+                        showTab(currentTab)
+                        maybePromptAppLaunchAccessibility()
+                    } else {
+                        errorLabel.text = "Неверный PIN. Попробуй ещё раз."
+                        pinInput.requestFocus()
+                        unlockButtonLabel(unlockButton, "Открыть Shield Protect")
+                        unlockButtonState(unlockButton, true)
+                    }
                 }
-            )
-        }, fullWidth())
-        lockPanel.addView(space(10))
-        lockPanel.addView(actionButton("Настроить блокировку телефона", false) {
-            openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
-        }, fullWidth())
-        lockPanel.addView(space(10))
-        lockPanel.addView(text("Скриншоты и предпросмотр этого приложения заблокированы.", 10.5f, UI_MUTED))
-        contentHost.addView(lockPanel, FrameLayout.LayoutParams(
+            }
+        }
+        panel.addView(unlockButton, fullWidth())
+        panel.addView(space(12))
+        panel.addView(text(
+            "Защищённый экран · предпросмотр скрыт",
+            10f, UI_MUTED
+        ).apply { gravity = Gravity.CENTER })
+
+        outer.addView(panel, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        contentHost.addView(outer, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
         updateNavigation()
+    }
+
+    private fun unlockButtonState(unlockButton: Button?, enabled: Boolean) {
+        unlockButton?.isEnabled = enabled
+    }
+
+    private fun unlockButtonLabel(unlockButton: Button?, label: String) {
+        unlockButton?.text = label
+    }
+
+    private fun maybePromptAppLaunchAccessibility() {
+        val targets = preferences.getStringSet(
+            AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
+            emptySet()
+        ) ?: emptySet()
+        if (targets.isEmpty() || isAppLaunchLockServiceEnabled() ||
+            preferences.getBoolean(KEY_APP_LOCK_ACCESSIBILITY_PROMPT_SHOWN, false)
+        ) return
+
+        preferences.edit()
+            .putBoolean(KEY_APP_LOCK_ACCESSIBILITY_PROMPT_SHOWN, true)
+            .apply()
+        window.decorView.post {
+            if (isFinishing || isDestroyed || appLocked) return@post
+            AlertDialog.Builder(this)
+                .setTitle("Включить блокировку выбранных приложений?")
+                .setMessage(
+                    "Android требует вручную включить службу Shield Protect в системных настройках специальных возможностей. Без этого PIN будет защищать только само приложение Shield Protect."
+                )
+                .setPositiveButton("Открыть настройки Android") { _, _ ->
+                    try {
+                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    } catch (_: Exception) {
+                        AlertDialog.Builder(this)
+                            .setMessage("Не удалось открыть специальные возможности Android.")
+                            .setPositiveButton("ОК", null)
+                            .show()
+                    }
+                }
+                .setNegativeButton("Позже", null)
+                .show()
+        }
     }
 
     private fun enableAppLock() {
@@ -1943,6 +2057,7 @@ class MainActivity : Activity() {
     }
 
 
+
     private fun buildAppLaunchLockPanel(page: LinearLayout) {
         val selected = preferences.getStringSet(
             AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
@@ -1959,46 +2074,33 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(
-            text("БЛОКИРОВКА ЗАПУСКА", 10f, UI_ACCENT, true),
+            text("АВТОБЛОКИРОВКА ПРИЛОЖЕНИЙ", 10f, UI_ACCENT, true),
             LinearLayout.LayoutParams(0, -2, 1f)
         )
-        header.addView(statusBadge(if (enabled) "ВКЛ" else "ВЫКЛ", enabled))
+        header.addView(statusBadge(if (enabled) "ВКЛ" else "НУЖНО РАЗРЕШЕНИЕ", enabled))
         panel.addView(header)
-        panel.addView(space(7))
+        panel.addView(space(8))
         panel.addView(text(
-            if (enabled) "PIN-проверка включена для выбранных приложений"
-            else "Выбери приложения и включи службу доступности",
-            12f, UI_TEXT, true
+            if (appNames.isEmpty()) "Подходящие приложения пока не найдены"
+            else "Автоматически выбраны: " + appNames.joinToString(", "),
+            11.5f, UI_TEXT, true
         ))
-        panel.addView(space(7))
+        panel.addView(space(8))
         panel.addView(text(
-            if (appNames.isEmpty()) "Приложения не выбраны"
-            else "Под PIN: " + appNames.joinToString(", "),
+            "Список обновляется автоматически. Для блокировки запуска Android всё равно требует один раз вручную разрешить службу специальных возможностей. Это системное требование нельзя обойти приложением.",
             10.5f, UI_MUTED
         ))
         panel.addView(space(10))
-        panel.addView(actionButton("Выбрать приложения", false) {
-            showAppLaunchLockPicker()
-        }, fullWidth())
-        panel.addView(space(6))
-        panel.addView(actionButton(
-            if (enabled) "Настройки службы доступности" else "Включить службу доступности",
-            true
-        ) {
+        panel.addView(actionButton("Открыть настройки Android", true) {
             try {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             } catch (_: Exception) {
                 AlertDialog.Builder(this)
-                    .setMessage("Не удалось открыть настройки специальных возможностей Android.")
+                    .setMessage("Не удалось открыть специальные возможности Android.")
                     .setPositiveButton("ОК", null)
                     .show()
             }
         }, fullWidth())
-        panel.addView(space(8))
-        panel.addView(text(
-            "Служба отслеживает только названия активных приложений и не читает содержимое экранов. Её можно отключить в системных настройках. Эта функция не блокирует загрузки, установки или удаление приложений.",
-            10f, UI_MUTED
-        ))
         page.addView(panel)
     }
 
@@ -2076,10 +2178,29 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun refreshDefaultAppLaunchTargets() {
+        val selected = preferences.getStringSet(
+            AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
+            emptySet()
+        )?.toMutableSet() ?: mutableSetOf()
+        val defaults = appLaunchChoices()
+            .filter { isDefaultAppLockTarget(it.first, it.second) }
+            .map { it.first }
+        selected.addAll(defaults)
+        preferences.edit()
+            .putStringSet(AppLaunchLockPrefs.KEY_SELECTED_PACKAGES, selected.toSet())
+            .putBoolean(AppLaunchLockPrefs.KEY_CONFIGURED, true)
+            .apply()
+    }
+
     private fun isDefaultAppLockTarget(packageName: String, label: String): Boolean {
         val value = (packageName + " " + label).lowercase(Locale.getDefault())
-        return listOf("sber", "сбер", "yandex", "яндекс", "google play", "play store")
-            .any { value.contains(it) }
+        val words = value.split(Regex("[^a-zа-я0-9]+"))
+        return listOf(
+            "sber", "сбер", "sberbank", "yandex", "яндекс",
+            "google play", "play store", "tiktok", "тикток",
+            "tele2", "теле2"
+        ).any { value.contains(it) } || "t2" in words
     }
 
     private fun buildPrivacyConsole(page: LinearLayout) {
@@ -2093,23 +2214,19 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(text("БЛОКИРОВКА ПРИЛОЖЕНИЯ", 10f, UI_ACCENT, true), LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(statusBadge(if (appLockEnabled) "ВКЛ" else "ВЫКЛ", appLockEnabled))
+        header.addView(
+            text("БЛОКИРОВКА SHIELD PROTECT", 10f, UI_ACCENT, true),
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        header.addView(statusBadge("PIN АКТИВЕН", true))
         appLockCard.addView(header)
         appLockCard.addView(space(7))
-        val appLockSwitch = Switch(this).apply {
-            text = "Запрашивать PIN или биометрию"
-            textSize = 12f
-            setTextColor(UI_TEXT)
-            isChecked = appLockEnabled
-            setOnCheckedChangeListener { _, checked ->
-                if (checked && !appLockEnabled) enableAppLock()
-                else if (!checked && appLockEnabled) disableAppLock()
-            }
-        }
-        appLockCard.addView(appLockSwitch)
+        appLockCard.addView(text(
+            "Отдельный PIN приложения запрашивается автоматически при каждом новом входе.",
+            11.5f, UI_TEXT
+        ))
         appLockCard.addView(space(6))
-        appLockCard.addView(text("Снимки экрана заблокированы", 10.5f, UI_MUTED))
+        appLockCard.addView(text("Снимки экрана и предпросмотр заблокированы.", 10.5f, UI_MUTED))
         page.addView(appLockCard)
 
         page.addView(space(8))
