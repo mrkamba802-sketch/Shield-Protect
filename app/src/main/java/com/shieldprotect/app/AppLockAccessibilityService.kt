@@ -80,7 +80,8 @@ class AppLockAccessibilityService : AccessibilityService() {
         val config = serviceInfo
         config.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-            AccessibilityEvent.TYPE_VIEW_CLICKED
+            AccessibilityEvent.TYPE_VIEW_CLICKED or
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
         config.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
         // Do not batch click events: a short batching window can let a fast
         // uninstall confirmation tap pass before the protection overlay appears.
@@ -278,7 +279,15 @@ class AppLockAccessibilityService : AccessibilityService() {
             "com.huawei.packageinstaller",
             "com.huawei.systemmanager",
             "com.android.vending",
-            "com.huawei.appmarket"
+            "com.huawei.appmarket",
+            "com.samsung.android.packageinstaller",
+            "com.miui.packageinstaller",
+            "com.miui.securitycenter",
+            "com.coloros.safecenter",
+            "com.oplus.safecenter",
+            "com.vivo.permissionmanager",
+            "com.iqoo.secure",
+            "com.asus.mobilemanager"
         )
 
     private fun collectAccessibilityEventText(event: AccessibilityEvent): String {
@@ -317,7 +326,11 @@ class AppLockAccessibilityService : AccessibilityService() {
             "удаление",
             "деинстал",
             "remove app",
-            "delete app"
+            "delete app",
+            "uninstall_button",
+            "app_uninstall",
+            "button_uninstall",
+            "delete_button"
         ).any { screenText.contains(it) }
 
         // Ask for Shield Protect's PIN as soon as the protected app's own
@@ -380,6 +393,7 @@ class AppLockAccessibilityService : AccessibilityService() {
         if (depth > 28 || output.length > 12_000) return
         node.text?.toString()?.let { output.append(' ').append(it) }
         node.contentDescription?.toString()?.let { output.append(' ').append(it) }
+        node.viewIdResourceName?.let { output.append(' ').append(it) }
         for (index in 0 until node.childCount) {
             val child = try { node.getChild(index) } catch (_: Exception) { null }
             if (child != null) appendNodeText(child, output, depth + 1)
@@ -424,7 +438,10 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.argb(246, 9, 13, 21))
+            isClickable = true
+            isFocusable = true
             isFocusableInTouchMode = true
+            setOnClickListener { /* Consume taps outside the PIN panel. */ }
         }
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
