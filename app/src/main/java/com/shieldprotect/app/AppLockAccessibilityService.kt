@@ -130,15 +130,24 @@ class AppLockAccessibilityService : AccessibilityService() {
                 return
             }
 
-            // The installer can hide the app label while displaying its own
-            // confirmation page. Keep the tracked target and its PIN gate active.
+            // The installer can hide the app label on its confirmation page.
+            // Keep the authorization only while that confirmation is actually open.
             val trackedTarget = activeUninstallTarget
-            if (trackedTarget != null) {
+            if (trackedTarget != null && confirmationVisible) {
                 if (uninstallAuthorizedTarget == trackedTarget) return
                 val label = applicationLabel(trackedTarget) ?: "выбранное приложение"
                 targetPackage = activePackage
                 showLockOverlay(activePackage, label, trackedTarget)
                 return
+            }
+
+            // The confirmation is gone and the target app's details page is no
+            // longer visible: the user left the removal flow, so forget its state.
+            if (trackedTarget != null) {
+                activeUninstallTarget = null
+                uninstallAuthorizedTarget = null
+                uninstallConfirmationVisible = false
+                if (targetPackage == activePackage) targetPackage = null
             }
         } else if (isWindowTransition && activeUninstallTarget != null) {
             // Leaving Settings/package-installer ends the current removal attempt.
@@ -207,7 +216,7 @@ class AppLockAccessibilityService : AccessibilityService() {
         return uninstallAction && (confirmationPhrase || cancelAction)
     }
 
-        private fun isTransientPackage(activePackage: String): Boolean {
+    private fun isTransientPackage(activePackage: String): Boolean {
         if (isInputMethod(activePackage)) return true
         return activePackage in setOf(
             "com.android.systemui",
@@ -504,11 +513,9 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         unlockButton.setOnClickListener { submitPin() }
         cancelButton.setOnClickListener {
-            if (uninstallTarget == null) {
-                performGlobalAction(GLOBAL_ACTION_HOME)
-            } else {
-                performGlobalAction(GLOBAL_ACTION_BACK)
-            }
+            // For uninstall attempts, leave Settings entirely before removing
+            // the overlay. Going back only one step would expose the Delete button.
+            performGlobalAction(GLOBAL_ACTION_HOME)
             targetPackage = null
             activeUninstallTarget = null
             uninstallAuthorizedTarget = null
