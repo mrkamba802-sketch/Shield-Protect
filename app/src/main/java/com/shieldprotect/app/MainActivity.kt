@@ -867,17 +867,12 @@ class MainActivity : Activity() {
 
     private fun buildIntelligencePanel(page: LinearLayout) {
         val box = card()
-        box.addView(text("SHIELD INTELLIGENCE", 10f, 0xFF8CCBFF.toInt(), true))
-        box.addView(space(6))
-        box.addView(text("Объяснимый анализ угроз", 15f, Color.WHITE, true))
+        box.addView(text("SHIELD INTELLIGENCE", 10f, UI_ACCENT, true))
         box.addView(space(5))
-        box.addView(text(
-            "Офлайн-правила дополнены обученной ML-моделью, которая оценивает только разрешения из манифеста APK. Оба механизма показывают сигналы для ручной проверки, а не гарантированный вердикт о вирусе.",
-            11.5f, 0xFFB8C9DC.toInt()
-        ))
+        box.addView(text("Локальный анализ угроз", 14f, UI_TEXT, true))
+        box.addView(text("Правила и ML · без сети", 10.5f, UI_MUTED))
         page.addView(box)
     }
-
 
     private fun buildIntelligence(page: LinearLayout) {
         buildHeader(page, "Анализ")
@@ -1001,27 +996,24 @@ class MainActivity : Activity() {
 
     private fun appFindingCard(finding: AppFinding): LinearLayout {
         val box = card()
-        val level = when {
-            finding.score >= 8 -> "ВЫСОКИЙ ИНДИКАТОР"
-            finding.score >= 4 -> "ТРЕБУЕТ ПРОВЕРКИ"
-            else -> "НИЗКИЙ ИНДИКАТОР"
-        }
-        val levelColor = when {
-            finding.score >= 8 -> 0xFFFFB0A6.toInt()
-            finding.score >= 4 -> 0xFFFFD18B.toInt()
-            else -> UI_ACCENT
-        }
-        box.addView(text(level, 10f, levelColor, true))
-        box.addView(space(5))
+        val positive = finding.score < 8
+        box.addView(statusBadge(
+            when {
+                finding.score >= 8 -> "ВЫСОКИЙ РИСК-СИГНАЛ"
+                finding.score >= 4 -> "ПРОВЕРИТЬ"
+                else -> "НИЗКИЙ СИГНАЛ"
+            },
+            positive
+        ))
+        box.addView(space(6))
         box.addView(text(finding.label, 14f, UI_TEXT, true))
-        box.addView(space(4))
         box.addView(text(finding.packageName, 10f, UI_MUTED))
-        box.addView(space(7))
-        finding.reasons.forEach { reason ->
-            box.addView(text("•  $reason", 11.5f, UI_MUTED))
-            box.addView(space(3))
+        finding.reasons.take(3).forEach { reason ->
+            box.addView(space(5))
+            box.addView(text("• $reason", 10.5f, UI_MUTED))
         }
-        box.addView(smallButton("Открыть настройки приложения") {
+        box.addView(space(8))
+        box.addView(smallButton("Настройки приложения") {
             try {
                 startActivity(Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -1029,7 +1021,7 @@ class MainActivity : Activity() {
                 ))
             } catch (_: Exception) {
                 AlertDialog.Builder(this)
-                    .setMessage("Не удалось открыть настройки этого приложения.")
+                    .setMessage("Не удалось открыть настройки.")
                     .setPositiveButton("ОК", null)
                     .show()
             }
@@ -1138,22 +1130,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(text(title, 13f, UI_TEXT, true), LinearLayout.LayoutParams(0, -2, 1f))
-        val badge = TextView(this).apply {
-            text = if (okay) "НОРМА" else "ПРОВЕРИТЬ"
-            textSize = 9f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (okay) 0xFF8FE5DB.toInt() else 0xFFFFC078.toInt())
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            background = rounded(
-                if (okay) 0xFF12352F.toInt() else 0xFF46331C.toInt(),
-                if (okay) 0xFF1F6859.toInt() else 0xFF805A2A.toInt(),
-                20
-            )
-        }
-        header.addView(badge)
+        header.addView(statusBadge(if (okay) "НОРМА" else "ПРОВЕРИТЬ", okay))
         box.addView(header)
-        box.addView(space(6))
-        box.addView(text(detail, 11.5f, UI_MUTED))
+        box.addView(space(5))
+        box.addView(text(detail, 10.5f, UI_MUTED))
         page.addView(box)
     }
 
@@ -2297,57 +2277,37 @@ class MainActivity : Activity() {
     private fun selectedFileReportCard(report: FileReport, canQuarantine: Boolean): LinearLayout {
         val box = card()
         val tone = when {
-            report.knownHashMatch || report.score >= 8 -> 0xFFFF7777.toInt()
-            report.score >= 4 -> 0xFFFFC078.toInt()
+            report.knownHashMatch || report.score >= 8 -> UI_WARNING
+            report.score >= 4 -> 0xFFFFD18B.toInt()
             report.score >= 1 -> 0xFF8CCBFF.toInt()
-            else -> 0xFF8EE6C7.toInt()
+            else -> UI_ACCENT
         }
-        box.addView(text("ОЦЕНКА: ${report.risk.uppercase(Locale.getDefault())}", 11f, tone, true))
+        box.addView(statusBadge(report.risk.uppercase(Locale.getDefault()), report.score < 4 && !report.knownHashMatch))
         box.addView(space(7))
-        box.addView(text(report.fileName, 15f, Color.WHITE, true))
+        box.addView(text(report.fileName, 15f, UI_TEXT, true))
         box.addView(space(4))
-        box.addView(text(
-            "Формат: ${report.detectedType}\nРазмер: ${formatBytes(report.sizeBytes)}",
-            11f, 0xFF9FB5CB.toInt()
-        ))
+        box.addView(text("${report.detectedType} · ${formatBytes(report.sizeBytes)}", 11f, UI_MUTED))
         if (report.isApk) {
-            box.addView(space(5))
-            box.addView(text(
-                "Пакет: ${report.packageName}\nВерсия: ${report.version}",
-                11f, 0xFF9FB5CB.toInt()
-            ))
+            box.addView(space(4))
+            box.addView(text("${report.packageName} · ${report.version}", 10.5f, UI_MUTED))
+        }
+        if (report.reasons.isNotEmpty()) {
+            box.addView(space(9))
+            box.addView(text("ЧТО НАЙДЕНО", 9f, tone, true))
+            report.reasons.take(4).forEach { reason ->
+                box.addView(space(3))
+                box.addView(text("• $reason", 10.5f, UI_TEXT))
+            }
+        } else {
+            box.addView(space(8))
+            box.addView(text("Явных индикаторов в рамках проверки нет.", 10.5f, UI_MUTED))
         }
         box.addView(space(9))
-        box.addView(text("SHA-256", 11f, 0xFF8FAAC6.toInt(), true))
-        box.addView(text(report.sha256, 10.5f, 0xFFD0DFEF.toInt()))
-        if (report.isApk) {
-            box.addView(space(8))
-            box.addView(text("Сертификат подписи APK", 11f, 0xFF8FAAC6.toInt(), true))
-            box.addView(text(
-                if (report.signers.isEmpty()) "Сведения о подписи недоступны"
-                else report.signers.joinToString("\n\n"),
-                10.5f, 0xFFD0DFEF.toInt()
-            ))
-            box.addView(space(8))
-            box.addView(text("Экспортируемые компоненты: ${report.exportedComponents}", 10.5f, 0xFF9FB5CB.toInt()))
-        }
-        box.addView(space(8))
-        box.addView(text("Результат статического анализа", 11f, 0xFF8FAAC6.toInt(), true))
-        box.addView(text(
-            if (report.reasons.isEmpty()) "В рамках ограниченной проверки явные индикаторы не найдены."
-            else report.reasons.joinToString("\n") { "•  " + it },
-            12f, 0xFFD0DFEF.toInt()
-        ))
-        box.addView(space(7))
-        box.addView(text(
-            "Встроенная база подтверждённых SHA-256 пока не содержит проверенных записей. Анализ не гарантирует обнаружение всех угроз и не доказывает безопасность файла.",
-            10.5f, 0xFF9FB5CB.toInt()
-        ))
+        box.addView(text("SHA-256", 9f, UI_MUTED, true))
+        box.addView(text(report.sha256, 9.5f, UI_TEXT))
         if (canQuarantine) {
             box.addView(space(10))
-            box.addView(actionButton("▣   Поместить копию в карантин", false) {
-                quarantinePendingFile()
-            }, fullWidth())
+            box.addView(actionButton("В карантин", false) { quarantinePendingFile() }, fullWidth())
         }
         return box
     }
@@ -2437,23 +2397,18 @@ class MainActivity : Activity() {
 
     private fun quarantineCard(entry: QuarantineEntry): LinearLayout {
         val box = card()
-        box.addView(text(entry.originalName, 14f, Color.WHITE, true))
+        box.addView(text(entry.originalName, 14f, UI_TEXT, true))
         box.addView(space(4))
-        box.addView(text(
-            "Тип: ${entry.packageName}\nДобавлен: ${formatDate(entry.createdAt)}",
-            10.5f, 0xFF9FB5CB.toInt()
-        ))
-        box.addView(space(7))
-        box.addView(text("SHA-256: ${entry.sha256}", 10f, 0xFFD0DFEF.toInt()))
-        box.addView(space(9))
-        box.addView(smallButton("Экспортировать копию") {
-            exportQuarantinedFile(entry)
-        }, fullWidth())
+        box.addView(text("${entry.packageName} · ${formatDate(entry.createdAt)}", 10.5f, UI_MUTED))
         box.addView(space(5))
+        box.addView(text("SHA-256  ${entry.sha256.take(20)}…", 9.5f, UI_MUTED))
+        box.addView(space(8))
+        box.addView(smallButton("Экспортировать копию") { exportQuarantinedFile(entry) }, fullWidth())
+        box.addView(space(4))
         box.addView(smallButton("Удалить из карантина") {
             AlertDialog.Builder(this)
                 .setTitle("Удалить копию?")
-                .setMessage("Файл будет безвозвратно удалён из карантина Shield Protect. Исходный файл не затрагивается.")
+                .setMessage("Исходный файл не затрагивается.")
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Удалить") { _, _ ->
                     quarantineFile(entry).delete()
@@ -2547,15 +2502,17 @@ class MainActivity : Activity() {
 
     private fun historyCard(entry: HistoryEntry): LinearLayout {
         val box = card()
-        box.addView(text(entry.category.uppercase(Locale.getDefault()) + " · " + formatDate(entry.time),
-            9.5f, UI_ACCENT, true))
+        box.addView(text(
+            entry.category.uppercase(Locale.getDefault()) + " · " + formatDate(entry.time),
+            9f, UI_ACCENT, true
+        ))
         box.addView(space(5))
-        box.addView(text(entry.title, 14f, UI_TEXT, true))
-        box.addView(space(4))
-        box.addView(text(entry.outcome, 12f, UI_TEXT))
+        box.addView(text(entry.title, 13f, UI_TEXT, true))
+        box.addView(space(3))
+        box.addView(text(entry.outcome, 11f, UI_TEXT))
         if (entry.details.isNotBlank()) {
-            box.addView(space(5))
-            box.addView(text(entry.details, 10.5f, UI_MUTED))
+            box.addView(space(4))
+            box.addView(text(entry.details, 10f, UI_MUTED))
         }
         return box
     }
