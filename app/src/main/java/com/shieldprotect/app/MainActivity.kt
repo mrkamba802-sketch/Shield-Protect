@@ -50,7 +50,7 @@ class MainActivity : Activity() {
 
     private lateinit var preferences: SharedPreferences
     private lateinit var contentHost: FrameLayout
-    private lateinit var navButtons: Map<String, Button>
+    private lateinit var navButtons: Map<String, TextView>
     private var currentTab = TAB_HOME
     private var isBusy = false
     private var pendingSelectedFile: File? = null
@@ -180,58 +180,58 @@ class MainActivity : Activity() {
     }
 
     private fun buildAppShell() {
+        window.statusBarColor = UI_BACKGROUND
+        window.navigationBarColor = UI_BACKGROUND
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(UI_BACKGROUND)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
         }
         contentHost = FrameLayout(this)
         root.addView(contentHost, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ))
-
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(9), dp(8), dp(9), dp(8))
-            background = GradientDrawable().apply {
-                setColor(UI_NAV)
-                cornerRadii = floatArrayOf(
-                    dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(),
-                    0f, 0f, 0f, 0f
-                )
-                setStroke(dp(1), UI_BORDER)
-            }
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = rounded(UI_NAV, UI_BORDER, 23)
+            elevation = dp(8).toFloat()
         }
-
         val destinations = listOf(
-            TAB_HOME to "◈\nОбзор",
-            TAB_SCANNER to "⌕\nСканер",
-            TAB_INTELLIGENCE to "✧\nAI",
-            TAB_QUARANTINE to "▣\nФайлы",
-            TAB_MORE to "•••\nЕщё"
+            TAB_HOME to "⌂\\nГлавная",
+            TAB_SCANNER to "⌕\\nСканер",
+            TAB_INTELLIGENCE to "✧\\nАнализ",
+            TAB_QUARANTINE to "▣\\nФайлы",
+            TAB_MORE to "•••\\nЕщё"
         )
-        val buttons = linkedMapOf<String, Button>()
+        val buttons = linkedMapOf<String, TextView>()
         destinations.forEach { (tab, label) ->
-            val button = Button(this).apply {
+            val item = TextView(this).apply {
                 text = label
-                isAllCaps = false
+                gravity = Gravity.CENTER
                 textSize = 10f
                 typeface = Typeface.DEFAULT_BOLD
-                minHeight = dp(54)
-                minWidth = 0
-                setPadding(dp(1), dp(2), dp(1), dp(2))
+                includeFontPadding = false
+                setLineSpacing(dp(2).toFloat(), 1f)
+                minHeight = dp(56)
+                setPadding(dp(2), dp(5), dp(2), dp(5))
                 setTextColor(UI_MUTED)
-                background = rounded(Color.TRANSPARENT, Color.TRANSPARENT, 15)
+                background = rounded(Color.TRANSPARENT, Color.TRANSPARENT, 17)
+                isClickable = true
+                isFocusable = true
                 setOnClickListener { showTab(tab) }
             }
-            buttons[tab] = button
-            nav.addView(button, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
+            buttons[tab] = item
+            nav.addView(item, LinearLayout.LayoutParams(0, dp(58), 1f).apply {
                 leftMargin = dp(2)
                 rightMargin = dp(2)
             })
         }
         navButtons = buttons
-        root.addView(nav)
+        root.addView(nav, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6); bottomMargin = dp(4) })
         setContentView(root)
         showTab(if (intent.getBooleanExtra(EXTRA_OPEN_CONSOLE, false)) TAB_CONSOLE else TAB_HOME)
     }
@@ -291,6 +291,7 @@ class MainActivity : Activity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(3), 0, dp(3))
         }
         val logoFrame = FrameLayout(this).apply {
             background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 15)
@@ -300,161 +301,112 @@ class MainActivity : Activity() {
             scaleType = ImageView.ScaleType.CENTER_CROP
             contentDescription = "Shield Protect"
         }
-        logoFrame.addView(logo, FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER))
-        header.addView(logoFrame, LinearLayout.LayoutParams(dp(48), dp(48)))
-
+        logoFrame.addView(logo, FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER))
+        header.addView(logoFrame, LinearLayout.LayoutParams(dp(42), dp(42)))
         val titles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
+            setPadding(dp(11), 0, 0, 0)
         }
-        titles.addView(text("SHIELD PROTECT", 14f, UI_TEXT, true))
-        titles.addView(text(subtitle, 11f, UI_MUTED))
+        titles.addView(text("SHIELD PROTECT", 9f, UI_ACCENT, true))
+        titles.addView(space(2))
+        titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
-
         val version = TextView(this).apply {
-            text = "v1.10"
-            textSize = 10f
+            text = "1.10"
+            textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(UI_ACCENT)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 24)
+            setTextColor(UI_MUTED)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            background = rounded(UI_SURFACE, UI_BORDER, 20)
         }
         header.addView(version)
         page.addView(header)
     }
 
     private fun buildHome(page: LinearLayout) {
-        buildHeader(page, "Персональная безопасность")
-        page.addView(space(22))
-        page.addView(text("ТВОЁ УСТРОЙСТВО", 10f, UI_ACCENT, true))
-        page.addView(space(5))
-        page.addView(text("Всё под контролем.", 25f, UI_TEXT, true))
-        page.addView(space(13))
-
+        buildHeader(page, "Обзор")
+        page.addView(space(18))
         val autoEnabled = preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)
         val realtimeEnabled = preferences.getBoolean(KEY_MONITOR_ACTIVE, false)
         val protectionReady = autoEnabled || realtimeEnabled
-
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(19), dp(19), dp(19), dp(18))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF174B76.toInt(), 0xFF103453.toInt(), 0xFF10263E.toInt())
+                intArrayOf(0xFF173B48.toInt(), 0xFF132C3B.toInt(), 0xFF172334.toInt())
             ).apply {
                 cornerRadius = dp(24).toFloat()
-                setStroke(dp(1), 0xFF2D6D9A.toInt())
+                setStroke(dp(1), 0xFF315966.toInt())
             }
+            elevation = dp(4).toFloat()
         }
-        val heroTop = LinearLayout(this).apply {
+        val statusLine = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val shield = TextView(this).apply {
             text = "✓"
             gravity = Gravity.CENTER
-            textSize = 27f
+            textSize = 25f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            background = rounded(0xFF176B79.toInt(), 0xFF56CBD3.toInt(), 22)
+            background = rounded(0xFF1B857C.toInt(), 0xFF54BFB1.toInt(), 18)
         }
-        heroTop.addView(shield, LinearLayout.LayoutParams(dp(52), dp(52)))
-        val heroStatus = LinearLayout(this).apply {
+        statusLine.addView(shield, LinearLayout.LayoutParams(dp(50), dp(50)))
+        val statusText = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, 0, 0)
         }
-        heroStatus.addView(text(
-            if (protectionReady) "ЗАЩИТА АКТИВНА" else "ЗАЩИТА ГОТОВА К НАСТРОЙКЕ",
-            10f, 0xFF8FE5DB.toInt(), true
+        statusText.addView(text(
+            if (protectionReady) "ЗАЩИТА ВКЛЮЧЕНА" else "SHIELD PROTECT",
+            9.5f, 0xFF8FE8D7.toInt(), true
         ))
-        heroStatus.addView(space(4))
-        heroStatus.addView(text(
+        statusText.addView(space(4))
+        statusText.addView(text(
             when {
-                autoEnabled && realtimeEnabled -> "Автосканирование и мониторинг включены"
-                autoEnabled -> "Плановые проверки включены"
-                realtimeEnabled -> "Мониторинг выбранной папки включён"
-                else -> "Включи автоматические проверки"
+                autoEnabled && realtimeEnabled -> "Мониторинг активен"
+                autoEnabled -> "Автопроверки активны"
+                realtimeEnabled -> "Мониторинг папки активен"
+                else -> "Защита готова к запуску"
             },
-            13f, Color.WHITE, true
+            14f, Color.WHITE, true
         ))
-        heroTop.addView(heroStatus, LinearLayout.LayoutParams(0, -2, 1f))
-        hero.addView(heroTop)
-        hero.addView(space(16))
-        hero.addView(text(
-            "Локальная проверка приложений и файлов. Результаты остаются на устройстве.",
-            12f, 0xFFD4E5F4.toInt()
-        ))
-        hero.addView(space(15))
-        val heroActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        heroActions.addView(
-            actionButton("Начать проверку", true) { startInstalledScan() },
-            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) }
-        )
-        heroActions.addView(
-            actionButton("Выбрать файл", false) {
-                showTab(TAB_SCANNER)
-                chooseFile()
-            },
-            LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) }
-        )
-        hero.addView(heroActions)
+        statusLine.addView(statusText, LinearLayout.LayoutParams(0, -2, 1f))
+        hero.addView(statusLine)
+        hero.addView(space(17))
+        hero.addView(actionButton("Проверить устройство", true) { startInstalledScan() }, fullWidth())
+        hero.addView(space(7))
+        hero.addView(actionButton("Сканировать файл", false) {
+            showTab(TAB_SCANNER)
+            chooseFile()
+        }, fullWidth())
         page.addView(hero)
 
-        page.addView(space(19))
-        sectionHeading(page, "Сводка", "Последние данные")
+        page.addView(space(17))
+        sectionHeading(page, "Статистика", "")
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val checked = statCard(
-            "ПРИЛОЖЕНИЙ",
-            if (checkedAppCount == 0) "—" else checkedAppCount.toString(),
-            "Проверено"
-        )
         val flaggedValue = if (appFindings.isNotEmpty()) appFindings.size
-        else preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS, 0)
-        val flagged = statCard(
-            "ИНДИКАТОРОВ",
-            if (checkedAppCount == 0) "—" else flaggedValue.toString(),
-            "Не диагноз вируса"
-        )
-        stats.addView(checked.first, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        stats.addView(flagged.first, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
+            else preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS, 0)
+        val checked = statCard("ПРИЛОЖЕНИЯ", if (checkedAppCount == 0) "—" else checkedAppCount.toString(), "проверено")
+        val flagged = statCard("СИГНАЛЫ", if (checkedAppCount == 0) "—" else flaggedValue.toString(), "на проверку")
+        stats.addView(checked.first, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        stats.addView(flagged.first, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
         page.addView(stats)
 
-        page.addView(space(19))
-        sectionHeading(page, "Быстрый доступ", "Основные инструменты")
-        addQuickAction(page, "⌕", "Сканер", "Приложения и любые выбранные файлы") {
-            showTab(TAB_SCANNER)
-        }
-        addQuickAction(page, "✧", "Shield Intelligence", "Причины обнаружения и состояние движка") {
-            showTab(TAB_INTELLIGENCE)
-        }
-        addQuickAction(page, "▣", "Файлы и карантин", "Доступ к памяти, проверка APK и изоляция копий") {
-            showTab(TAB_QUARANTINE)
-        }
-        addQuickAction(page, "◉", "Безопасная публикация фото", "Найти и удалить чувствительные EXIF-поля из копии JPEG") {
-            chooseSafePhoto()
-        }
-        addQuickAction(page, "⌘", "Консоль защиты", "Предупреждения о приватности и локальный журнал") {
-            showTab(TAB_CONSOLE)
-        }
+        page.addView(space(18))
+        sectionHeading(page, "Быстрый доступ", "")
+        addQuickAction(page, "⌘", "Консоль защиты", "Приватность и блокировка") { showTab(TAB_CONSOLE) }
+        addQuickAction(page, "▤", "Личное хранилище", "Зашифрованные файлы") { showTab(TAB_VAULT) }
+        addQuickAction(page, "◉", "Безопасные фото", "Очистка метаданных JPEG") { chooseSafePhoto() }
 
-        page.addView(space(10))
+        page.addView(space(9))
         buildAutoScanPanel(page)
-        page.addView(space(10))
-        buildNotificationAccessPanel(page)
-        page.addView(space(10))
-        buildStorageAccessPanel(page)
-        page.addView(space(12))
         val lastEntry = historyEntries().firstOrNull()
-        page.addView(messageCard(
-            "ПОСЛЕДНЕЕ СОБЫТИЕ",
-            if (lastEntry == null) "Проверок пока нет. Запусти сканирование, чтобы заполнить журнал."
-            else "${lastEntry.title}\n${lastEntry.outcome}\n${formatDate(lastEntry.time)}"
-        ))
-        page.addView(space(5))
-        page.addView(text(
-            "Shield Protect — дополнительный инструмент. Он не заменяет встроенную защиту Android/EMUI и не гарантирует обнаружение всех угроз.",
-            10.5f, UI_MUTED
-        ))
+        if (lastEntry != null) {
+            page.addView(space(8))
+            page.addView(messageCard("ПОСЛЕДНЕЕ СОБЫТИЕ", "${lastEntry.title} · ${formatDate(lastEntry.time)}"))
+        }
     }
 
     private fun buildScanner(page: LinearLayout) {
