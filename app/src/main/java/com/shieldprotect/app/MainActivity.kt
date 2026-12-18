@@ -317,7 +317,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.13"
+            text = "1.14"
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
@@ -1790,7 +1790,7 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this)
                 .setTitle("Включить блокировку выбранных приложений?")
                 .setMessage(
-                    "Android требует вручную включить службу Shield Protect в системных настройках специальных возможностей. Без этого PIN будет защищать только само приложение Shield Protect."
+                    "Android требует вручную включить службу Shield Protect в системных настройках специальных возможностей. Без этого PIN будет защищать только само приложение Shield Protect; блокировка запуска и экранов удаления других приложений работать не будет."
                 )
                 .setPositiveButton("Открыть настройки Android") { _, _ ->
                     try {
@@ -2086,7 +2086,7 @@ class MainActivity : Activity() {
         ))
         panel.addView(space(8))
         panel.addView(text(
-            "Список обновляется автоматически. Для блокировки запуска Android всё равно требует один раз вручную разрешить службу специальных возможностей. Это системное требование нельзя обойти приложением.",
+            "Список обновляется автоматически. Служба показывает PIN при запуске выбранных приложений и на поддерживаемых системных экранах их удаления. Android требует один раз вручную разрешить специальные возможности; без этого защита этих экранов не работает.",
             10.5f, UI_MUTED
         ))
         panel.addView(space(10))
