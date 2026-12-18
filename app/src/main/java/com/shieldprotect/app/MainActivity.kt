@@ -1702,8 +1702,8 @@ class MainActivity : Activity() {
             "В проверяемых EXIF-полях не найдено известных сведений о месте, времени, камере или владельце."
         }
         val message = details +
-            "\\n\\nОригинал не изменён. Создана отдельная JPEG-копия." +
-            "\\n\\nОграничение: эта версия проверяет перечисленные EXIF-поля, но не распознаёт лица, надписи и детали на самом изображении и не проверяет все возможные XMP/IPTC-данные."
+            "\n\nОригинал не изменён. Создана отдельная JPEG-копия." +
+            "\n\nОграничение: эта версия проверяет перечисленные EXIF-поля, но не распознаёт лица, надписи и детали на самом изображении и не проверяет все возможные XMP/IPTC-данные."
 
         AlertDialog.Builder(this)
             .setTitle(if (result.hasSensitiveMetadata) "Найдены личные метаданные" else "Проверка завершена")
@@ -1786,8 +1786,17 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun canDeliverPrivacyNotifications(): Boolean {
+        if (!hasNotificationRuntimePermission()) return false
+        val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+        if (!manager.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        return manager.getNotificationChannel(PRIVACY_ALERT_CHANNEL_ID)?.importance !=
+            android.app.NotificationManager.IMPORTANCE_NONE
+    }
+
     private fun sendPrivacyAlert() {
-        if (!preferences.getBoolean(KEY_PRIVACY_ALERTS_ENABLED, true) || !canDeliverNotifications()) {
+        if (!preferences.getBoolean(KEY_PRIVACY_ALERTS_ENABLED, true) || !canDeliverPrivacyNotifications()) {
             return
         }
         try {
@@ -1850,7 +1859,11 @@ class MainActivity : Activity() {
         settings.addView(alertSwitch)
         settings.addView(space(7))
         settings.addView(smallButton("Настройки уведомлений") {
-            openNotificationSettings()
+            if (!hasNotificationRuntimePermission()) {
+                requestNotificationAccess(REQUEST_APP_NOTIFICATIONS)
+            } else {
+                openNotificationSettings()
+            }
         }, fullWidth())
         page.addView(settings)
 
@@ -1871,7 +1884,7 @@ class MainActivity : Activity() {
             text = if (events.isEmpty()) {
                 "> Консоль готова. Событий пока нет."
             } else {
-                events.joinToString("\\n") { entry ->
+                events.joinToString("\n") { entry ->
                     "> ${formatDate(entry.time)} | ${entry.outcome}"
                 }
             }
