@@ -1712,18 +1712,19 @@ class MainActivity : Activity() {
         panel.addView(errorLabel)
         panel.addView(space(8))
 
-        val unlockButton = actionButton("Открыть Shield Protect", true) {
-            if (pinVerificationInProgress) return@actionButton
+        val unlockButton = actionButton("Открыть Shield Protect", true) {}
+        unlockButton.setOnClickListener {
+            if (pinVerificationInProgress) return@setOnClickListener
             val candidate = pinInput.text.toString().toCharArray()
             pinInput.text?.clear()
             if (candidate.size != 6) {
                 candidate.fill('\u0000')
                 errorLabel.text = "Введи шестизначный PIN"
-                return@actionButton
+                return@setOnClickListener
             }
             pinVerificationInProgress = true
-            unlockButtonState(unlockButton = null, enabled = false)
-            unlockButtonLabel(unlockButton = null, label = "Проверка…")
+            unlockButton.isEnabled = false
+            unlockButton.text = "Проверка…"
             thread(name = "shield-main-app-pin") {
                 val accepted = AppLaunchLockPin.verify(candidate)
                 runOnUiThread {
@@ -1742,8 +1743,8 @@ class MainActivity : Activity() {
                     } else {
                         errorLabel.text = "Неверный PIN. Попробуй ещё раз."
                         pinInput.requestFocus()
-                        unlockButtonLabel(unlockButton, "Открыть Shield Protect")
-                        unlockButtonState(unlockButton, true)
+                        unlockButton.text = "Открыть Shield Protect"
+                        unlockButton.isEnabled = true
                     }
                 }
             }
@@ -1763,15 +1764,13 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        pinInput.requestFocus()
+        pinInput.post {
+            val inputManager = getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            inputManager.showSoftInput(pinInput, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+        }
         updateNavigation()
-    }
-
-    private fun unlockButtonState(unlockButton: Button?, enabled: Boolean) {
-        unlockButton?.isEnabled = enabled
-    }
-
-    private fun unlockButtonLabel(unlockButton: Button?, label: String) {
-        unlockButton?.text = label
     }
 
     private fun maybePromptAppLaunchAccessibility() {
