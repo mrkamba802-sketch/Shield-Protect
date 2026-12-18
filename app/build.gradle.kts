@@ -27,4 +27,5 @@ android {
 
 dependencies {
     implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
 }
