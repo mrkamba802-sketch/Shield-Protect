@@ -274,5 +274,17 @@ class SecureVault(private val appNoBackupDirectory: File) {
     companion object {
         const val MAX_FILE_BYTES = 100L * 1024L * 1024L
         private const val AUTH_WINDOW_SECONDS = 10
+
+        fun cleanupTemporaryFiles(cacheDirectory: File) {
+            cacheDirectory.listFiles()
+                .orEmpty()
+                .filter {
+                    it.isFile && (
+                        it.name.startsWith("shield-vault-payload-") ||
+                            it.name.startsWith("shield-vault-export-")
+                        )
+                }
+                .forEach { it.delete() }
+        }
     }
 }
