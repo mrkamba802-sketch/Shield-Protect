@@ -247,6 +247,7 @@ class MainActivity : Activity() {
             TAB_INTELLIGENCE -> buildIntelligence(page)
             TAB_QUARANTINE -> buildQuarantine(page)
             TAB_CONSOLE -> buildPrivacyConsole(page)
+            TAB_VAULT -> buildSecureVault(page)
             TAB_HISTORY -> buildHistory(page)
             TAB_DEVICE -> buildDeviceSecurity(page)
             TAB_MORE -> buildMore(page)
@@ -255,7 +256,7 @@ class MainActivity : Activity() {
     }
 
     private fun navigationDestination(tab: String): String = when (tab) {
-        TAB_HISTORY, TAB_DEVICE, TAB_CONSOLE, TAB_MORE -> TAB_MORE
+        TAB_HISTORY, TAB_DEVICE, TAB_CONSOLE, TAB_VAULT, TAB_MORE -> TAB_MORE
         else -> tab
     }
 
@@ -1665,9 +1666,21 @@ class MainActivity : Activity() {
     @Deprecated("Uses the platform document picker for broad Android compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_VAULT_EXPORT) {
+            val source = pendingVaultExportFile
+            pendingVaultExportFile = null
+            if (resultCode == RESULT_OK && data?.data != null && source != null) {
+                exportVaultFileToUri(data.data!!, source)
+            } else {
+                source?.delete()
+                saveHistory("Защищённое хранилище", "Экспорт личного файла", "Отменено", "Временная расшифрованная копия удалена.")
+            }
+            return
+        }
         if (resultCode != RESULT_OK || data?.data == null) return
         val uri = data.data!!
         when (requestCode) {
+            REQUEST_VAULT_IMPORT -> beginVaultImport(uri)
             REQUEST_SAFE_PHOTO -> inspectSafePhoto(uri)
             REQUEST_FILE -> inspectSelectedFile(uri)
             REQUEST_EXPORT -> exportQuarantinedFile(uri)
@@ -1875,6 +1888,366 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun canAuthenticateUser(): Boolean {
+        return try {
+            val manager = getSystemService(BIOMETRIC_SERVICE) as BiometricManager
+            manager.canAuthenticate(ALLOWED_AUTHENTICATORS) ==
+                BiometricManager.BIOMETRIC_SUCCESS
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun authenticateUser(
+        title: String,
+        subtitle: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (authenticationInProgress) return
+        if (!canAuthenticateUser()) {
+            onError("На устройстве не настроен безопасный способ разблокировки. Сначала установи PIN, пароль или графический ключ в настройках экрана блокировки.")
+            return
+        }
+
+        authenticationInProgress = true
+        try {
+            val prompt = BiometricPrompt.Builder(this)
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setAllowedAuthenticators(ALLOWED_AUTHENTICATORS)
+                .build()
+
+            prompt.authenticate(
+                CancellationSignal(),
+                mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(
+                        result: BiometricPrompt.AuthenticationResult
+                    ) {
+                        authenticationInProgress = false
+                        onSuccess()
+                    }
+
+                    override fun onAuthenticationError(
+                        errorCode: Int,
+                        errString: CharSequence
+                    ) {
+                        authenticationInProgress = false
+                        onError(errString.toString())
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        // The system prompt remains active so the user can retry.
+                    }
+                }
+            )
+        } catch (error: Exception) {
+            authenticationInProgress = false
+            onError(error.message ?: "Не удалось открыть системную проверку личности.")
+        }
+    }
+
+    private fun showAppLockScreen() {
+        if (!appLocked || !this::contentHost.isInitialized) return
+        contentHost.removeAllViews()
+
+        val lockPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+            background = rounded(UI_BACKGROUND, UI_BORDER, 22)
+        }
+        lockPanel.addView(text("SHIELD PROTECT", 12f, UI_ACCENT, true))
+        lockPanel.addView(space(12))
+        lockPanel.addView(text("Приложение заблокировано", 22f, UI_TEXT, true))
+        lockPanel.addView(space(8))
+        lockPanel.addView(text(
+            "Подтверди личность системным способом Android, чтобы открыть личные данные и настройки.",
+            12f, UI_MUTED
+        ))
+        lockPanel.addView(space(18))
+        lockPanel.addView(actionButton("Разблокировать", true) {
+            authenticateUser(
+                "Разблокировка Shield Protect",
+                "Подтверди личность отпечатком, лицом или PIN-кодом телефона",
+                onSuccess = {
+                    appLocked = false
+                    saveHistory("Защита приложения", "Вход в Shield Protect", "Разблокировано", "Системная проверка личности пройдена.")
+                    showTab(currentTab)
+                },
+                onError = { message ->
+                    AlertDialog.Builder(this)
+                        .setTitle("Приложение осталось заблокировано")
+                        .setMessage(message)
+                        .setPositiveButton("Повторить") { _, _ -> showAppLockScreen() }
+                        .setNegativeButton("Закрыть", null)
+                        .show()
+                }
+            )
+        }, fullWidth())
+        lockPanel.addView(space(10))
+        lockPanel.addView(text("Скриншоты и предпросмотр этого приложения заблокированы.", 10.5f, UI_MUTED))
+        contentHost.addView(lockPanel, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        updateNavigation()
+    }
+
+    private fun enableAppLock() {
+        if (!canAuthenticateUser()) {
+            AlertDialog.Builder(this)
+                .setTitle("Сначала настрой блокировку телефона")
+                .setMessage("Для защиты Shield Protect нужен системный PIN, пароль или графический ключ. Настрой его в разделе «Экран блокировки» Android, затем включи блокировку приложения.")
+                .setPositiveButton("Открыть настройки") { _, _ ->
+                    openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
+                }
+                .setNegativeButton("Позже", null)
+                .show()
+            showTab(TAB_CONSOLE)
+            return
+        }
+        appLockEnabled = true
+        preferences.edit().putBoolean(KEY_APP_LOCK_ENABLED, true).apply()
+        appLocked = true
+        saveHistory("Защита приложения", "Блокировка Shield Protect", "Включена", "При выходе из приложения потребуется системная проверка личности.")
+        showAppLockScreen()
+    }
+
+    private fun disableAppLock() {
+        appLockEnabled = false
+        appLocked = false
+        preferences.edit().putBoolean(KEY_APP_LOCK_ENABLED, false).apply()
+        saveHistory("Защита приложения", "Блокировка Shield Protect", "Отключена", "Системная блокировка экрана телефона остаётся без изменений.")
+        showTab(TAB_CONSOLE)
+    }
+
+    private fun buildSecureVault(page: LinearLayout) {
+        buildHeader(page, "Зашифрованное личное хранилище")
+        page.addView(space(20))
+        page.addView(text("ЛОКАЛЬНАЯ ЗАЩИТА ФАЙЛОВ", 10f, UI_ACCENT, true))
+        page.addView(space(5))
+        page.addView(text("Только с подтверждением личности", 22f, UI_TEXT, true))
+        page.addView(space(8))
+        page.addView(text(
+            "Добавленные документы шифруются AES-256-GCM. Ключ хранится в Android Keystore и доступен после системной аутентификации. Имена файлов тоже находятся внутри зашифрованных данных.",
+            12f, UI_MUTED
+        ))
+        page.addView(space(12))
+
+        val ready = canAuthenticateUser()
+        page.addView(messageCard(
+            if (ready) "СИСТЕМНАЯ АУТЕНТИФИКАЦИЯ ДОСТУПНА" else "НУЖНА БЛОКИРОВКА ТЕЛЕФОНА",
+            if (ready) "Для шифрования и расшифровки используется отпечаток/лицо или PIN, пароль либо графический ключ устройства."
+            else "Настрой PIN, пароль или графический ключ в Android. Без этого закрытое хранилище не будет открывать и сохранять файлы."
+        ))
+        page.addView(actionButton("Добавить файл в защищённое хранилище", true) {
+            if (ready) chooseVaultImport() else openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
+        }, fullWidth())
+        page.addView(space(14))
+
+        val entries = try {
+            secureVault.listEntries()
+        } catch (error: Exception) {
+            page.addView(messageCard("Ошибка хранилища", error.message ?: "Не удалось прочитать список файлов."))
+            emptyList()
+        }
+        sectionHeading(page, "Защищённые файлы", entries.size.toString())
+        if (entries.isEmpty()) {
+            emptyState(page, "▤", "Хранилище пока пустое", "Выбери файл, чтобы зашифровать его копию. Исходный файл останется на своём месте.")
+        } else {
+            entries.forEachIndexed { index, entry ->
+                val item = card()
+                item.addView(text("ЛИЧНЫЙ ФАЙЛ " + (index + 1), 9.5f, UI_ACCENT, true))
+                item.addView(space(4))
+                item.addView(text(
+                    formatBytes(entry.encryptedBytes) + " · " + formatDate(entry.modifiedAt),
+                    11f, UI_TEXT
+                ))
+                item.addView(space(8))
+                val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                actions.addView(smallButton("Расшифровать и сохранить") {
+                    exportVaultEntry(entry.id)
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                actions.addView(smallButton("Удалить") {
+                    AlertDialog.Builder(this)
+                        .setTitle("Удалить защищённый файл?")
+                        .setMessage("Зашифрованная копия будет удалена без возможности восстановления. Исходный файл не затрагивается.")
+                        .setNegativeButton("Отмена", null)
+                        .setPositiveButton("Удалить") { _, _ ->
+                            try {
+                                secureVault.delete(entry.id)
+                                saveHistory("Защищённое хранилище", "Удаление личного файла", "Удалено", "Удалена только зашифрованная копия.")
+                                showTab(TAB_VAULT)
+                            } catch (error: Exception) {
+                                AlertDialog.Builder(this)
+                                    .setMessage(error.message ?: "Не удалось удалить файл.")
+                                    .setPositiveButton("ОК", null)
+                                    .show()
+                            }
+                        }
+                        .show()
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
+                item.addView(actions)
+                page.addView(item)
+            }
+        }
+
+        page.addView(space(10))
+        page.addView(messageCard(
+            "ВАЖНО ПЕРЕД ИСПОЛЬЗОВАНИЕМ",
+            "Хранилище сохраняет зашифрованные копии внутри приватной области Shield Protect и не включает их в резервное копирование Android. При удалении приложения или потере ключа Keystore восстановить содержимое может быть невозможно. Сначала проверь сохранность оригинала; не удаляй его, пока не убедишься, что копия открывается."
+        ))
+    }
+
+    private fun chooseVaultImport() {
+        if (isBusy || appLocked) return
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        externalPickerActive = true
+        startActivityForResult(intent, REQUEST_VAULT_IMPORT)
+    }
+
+    private fun beginVaultImport(uri: Uri) {
+        val name = queryDisplayName(uri)
+        try {
+            secureVault.ensureKeyAvailable()
+        } catch (error: Exception) {
+            showVaultError("Не удалось подготовить шифрование", error)
+            return
+        }
+
+        authenticateUser(
+            "Сохранить файл в защищённом хранилище",
+            "Подтверди личность, чтобы зашифровать выбранный файл",
+            onSuccess = {
+                try {
+                    // The keystore key has a short authentication window. Create
+                    // the Cipher immediately after the system prompt succeeds.
+                    val cipher = secureVault.createEncryptionCipher()
+                    setBusy(true)
+                    thread(name = "shield-vault-encrypt") {
+                        try {
+                            val input = contentResolver.openInputStream(uri)
+                                ?: throw IllegalArgumentException("Не удалось открыть исходный файл.")
+                            val entry = secureVault.encrypt(input, name, cipher)
+                            runOnUiThread {
+                                setBusy(false)
+                                saveHistory(
+                                    "Защищённое хранилище",
+                                    "Добавление личного файла",
+                                    "Успешно зашифровано",
+                                    "Размер зашифрованной копии: " + formatBytes(entry.encryptedBytes)
+                                )
+                                showTab(TAB_VAULT)
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                setBusy(false)
+                                showVaultError("Не удалось зашифровать файл", error)
+                            }
+                        }
+                    }
+                    showTab(currentTab)
+                } catch (error: Exception) {
+                    showVaultError("Не удалось открыть ключ шифрования", error)
+                }
+            },
+            onError = { message ->
+                saveHistory("Защищённое хранилище", "Добавление личного файла", "Отменено или не подтверждено", "")
+                AlertDialog.Builder(this)
+                    .setMessage("Файл не был сохранён. " + message)
+                    .setPositiveButton("ОК", null)
+                    .show()
+            }
+        )
+    }
+
+    private fun exportVaultEntry(id: String) {
+        if (isBusy || appLocked) return
+        authenticateUser(
+            "Открыть личный файл",
+            "Подтверди личность для расшифровки файла",
+            onSuccess = {
+                try {
+                    val cipher = secureVault.createDecryptionCipher(id)
+                    setBusy(true)
+                    thread(name = "shield-vault-decrypt") {
+                        try {
+                            val result = secureVault.decryptToCache(id, cipher, cacheDir)
+                            runOnUiThread {
+                                setBusy(false)
+                                pendingVaultExportFile?.delete()
+                                pendingVaultExportFile = result.file
+                                pendingVaultExportName = result.displayName
+                                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                    type = "application/octet-stream"
+                                    putExtra(Intent.EXTRA_TITLE, result.displayName)
+                                }
+                                externalPickerActive = true
+                                startActivityForResult(intent, REQUEST_VAULT_EXPORT)
+                                saveHistory("Защищённое хранилище", "Расшифровка личного файла", "Подтверждена", "Файл подготовлен во временном закрытом каталоге для выбора места сохранения.")
+                            }
+                        } catch (error: Exception) {
+                            runOnUiThread {
+                                setBusy(false)
+                                showVaultError("Не удалось расшифровать файл", error)
+                            }
+                        }
+                    }
+                } catch (error: Exception) {
+                    showVaultError("Не удалось открыть ключ расшифровки", error)
+                }
+            },
+            onError = { message ->
+                saveHistory("Защищённое хранилище", "Попытка расшифровки", "Не подтверждена", "")
+                AlertDialog.Builder(this)
+                    .setMessage("Файл остался зашифрованным. " + message)
+                    .setPositiveButton("ОК", null)
+                    .show()
+            }
+        )
+    }
+
+    private fun exportVaultFileToUri(uri: Uri, source: File) {
+        thread(name = "shield-vault-export") {
+            try {
+                val output = contentResolver.openOutputStream(uri)
+                    ?: throw IllegalStateException("Не удалось открыть выбранное место сохранения.")
+                source.inputStream().use { input ->
+                    output.use { target -> input.copyTo(target) }
+                }
+                runOnUiThread {
+                    saveHistory("Защищённое хранилище", "Экспорт личного файла", "Сохранено через системный диалог", "Временная расшифрованная копия удаляется после экспорта.")
+                    AlertDialog.Builder(this)
+                        .setTitle("Файл сохранён")
+                        .setMessage("Копия сохранена в выбранное место. Помни: после экспорта файл уже не зашифрован хранилищем Shield Protect.")
+                        .setPositiveButton("ОК") { _, _ -> showTab(TAB_VAULT) }
+                        .show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread { showVaultError("Не удалось сохранить файл", error) }
+            } finally {
+                source.delete()
+                pendingVaultExportFile = null
+            }
+        }
+    }
+
+    private fun showVaultError(title: String, error: Exception) {
+        setBusy(false)
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(error.message ?: "Операция завершилась ошибкой. Исходные данные не изменялись.")
+            .setPositiveButton("Открыть хранилище") { _, _ -> showTab(TAB_VAULT) }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
     private fun buildPrivacyConsole(page: LinearLayout) {
         buildHeader(page, "Локальная консоль приватности")
         page.addView(space(20))
@@ -1915,6 +2288,39 @@ class MainActivity : Activity() {
             }
         }, fullWidth())
         page.addView(settings)
+
+        page.addView(space(10))
+        val appLockCard = card()
+        appLockCard.addView(text("Блокировка Shield Protect", 14f, UI_TEXT, true))
+        appLockCard.addView(space(5))
+        appLockCard.addView(text(
+            "При сворачивании приложения экран закрывается. Для возврата потребуется системный PIN, пароль, графический ключ или сильная биометрия.",
+            11f, UI_MUTED
+        ))
+        appLockCard.addView(space(8))
+        val appLockSwitch = Switch(this).apply {
+            text = "Требовать проверку личности"
+            textSize = 12f
+            setTextColor(UI_TEXT)
+            isChecked = appLockEnabled
+            setOnCheckedChangeListener { _, checked ->
+                if (checked && !appLockEnabled) enableAppLock()
+                else if (!checked && appLockEnabled) disableAppLock()
+            }
+        }
+        appLockCard.addView(appLockSwitch)
+        appLockCard.addView(space(5))
+        appLockCard.addView(text(
+            "Защита снимков экрана включена для всего интерфейса Shield Protect.",
+            10.5f, UI_MUTED
+        ))
+        page.addView(appLockCard)
+
+        page.addView(space(8))
+        addQuickAction(
+            page, "▤", "Защищённое хранилище",
+            "Зашифрованные копии личных документов и файлов"
+        ) { showTab(TAB_VAULT) }
 
         page.addView(space(8))
         page.addView(actionButton("Проверить JPEG перед публикацией", true) {
@@ -2669,6 +3075,7 @@ class MainActivity : Activity() {
         private const val TAB_INTELLIGENCE = "intelligence"
         private const val TAB_QUARANTINE = "quarantine"
         private const val TAB_CONSOLE = "privacy_console"
+        private const val TAB_VAULT = "secure_vault"
         private const val TAB_HISTORY = "history"
         private const val TAB_DEVICE = "device"
         private const val TAB_MORE = "more"
@@ -2690,7 +3097,13 @@ class MainActivity : Activity() {
         private const val PRIVACY_NOTIFICATION_ID = 4401
         private const val EXTRA_OPEN_CONSOLE = "open_privacy_console"
         private const val KEY_PRIVACY_ALERTS_ENABLED = "privacy_alerts_enabled"
+        private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+        private const val ALLOWED_AUTHENTICATORS =
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
         private const val REQUEST_SAFE_PHOTO = 2048
+        private const val REQUEST_VAULT_IMPORT = 2051
+        private const val REQUEST_VAULT_EXPORT = 2052
         private const val REQUEST_FILE = 2041
         private const val REQUEST_EXPORT = 2042
         private const val REQUEST_FOLDER = 2043
