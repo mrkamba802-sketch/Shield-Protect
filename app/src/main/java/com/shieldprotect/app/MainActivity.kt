@@ -69,6 +69,7 @@ class MainActivity : Activity() {
     private var authenticationInProgress = false
     private var pinVerificationInProgress = false
     private val secureVault by lazy { SecureVault(noBackupFilesDir) }
+    private val personalProtectionProfileStore by lazy { PersonalProtectionProfileStore(noBackupFilesDir) }
 
     private var appFindings: List<AppFinding> = emptyList()
     private var checkedAppCount = 0
@@ -273,13 +274,14 @@ class MainActivity : Activity() {
             TAB_VAULT -> buildSecureVault(page)
             TAB_HISTORY -> buildHistory(page)
             TAB_DEVICE -> buildDeviceSecurity(page)
+            TAB_ANTIDOX -> buildPersonalAntiDox(page)
             TAB_MORE -> buildMore(page)
         }
         updateNavigation()
     }
 
     private fun navigationDestination(tab: String): String = when (tab) {
-        TAB_HISTORY, TAB_DEVICE, TAB_CONSOLE, TAB_VAULT, TAB_MORE -> TAB_MORE
+        TAB_HISTORY, TAB_DEVICE, TAB_CONSOLE, TAB_VAULT, TAB_ANTIDOX, TAB_MORE -> TAB_MORE
         else -> tab
     }
 
@@ -323,7 +325,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.26"
+            text = "1.27"
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
@@ -930,6 +932,247 @@ class MainActivity : Activity() {
         } else appFindings.forEach { page.addView(appFindingCard(it)) }
     }
 
+    private fun buildPersonalAntiDox(page: LinearLayout) {
+        buildHeader(page, "PERSONAL ANTI-DOX PROFILE")
+        page.addView(space(12))
+        page.addView(messageCard(
+            "ЛИЧНЫЙ ПРОФИЛЬ ЗАЩИТЫ",
+            "Добавляй только собственные сведения, которые хочешь проверять перед публикацией. Профиль хранится в зашифрованном файле в закрытой памяти приложения; данные не отправляются на сайты, боты или серверы."
+        ))
+        page.addView(space(8))
+
+        val profile = try {
+            personalProtectionProfileStore.load()
+        } catch (error: Exception) {
+            showAntiDoxStorageError(error)
+            emptyMap()
+        }
+        val fields = antiDoxFieldLabels()
+        val summary = card()
+        summary.addView(text("ЗАЩИЩЁННЫЕ КАТЕГОРИИ", 10f, UI_ACCENT, true))
+        summary.addView(space(5))
+        summary.addView(text("${profile.size} из ${fields.size} категорий сохранено", 13f, UI_TEXT, true))
+        summary.addView(space(4))
+        summary.addView(text("Значения скрыты в интерфейсе. Для изменения введи новое значение.", 10.5f, UI_MUTED))
+        page.addView(summary)
+        page.addView(space(8))
+
+        fields.forEach { (key, label) ->
+            val saved = profile[key].orEmpty().isNotBlank()
+            val item = card()
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            header.addView(text(label, 13f, UI_TEXT, true), LinearLayout.LayoutParams(0, -2, 1f))
+            header.addView(statusBadge(if (saved) "ЗАШИФРОВАНО" else "ПУСТО", saved))
+            item.addView(header)
+            item.addView(space(7))
+            item.addView(text(
+                if (saved) "Личное значение сохранено и скрыто." else "Значение ещё не добавлено.",
+                10.5f, UI_MUTED
+            ))
+            item.addView(space(7))
+            val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            actions.addView(smallButton(if (saved) "Заменить" else "Добавить") {
+                showAntiDoxFieldDialog(key, label)
+            }, LinearLayout.LayoutParams(0, dp(42), 1f))
+            if (saved) {
+                actions.addView(spaceHorizontal(7))
+                actions.addView(smallButton("Удалить") {
+                    AlertDialog.Builder(this)
+                        .setTitle("Удалить значение?")
+                        .setMessage("Значение категории «${label}» будет удалено из локального зашифрованного профиля.")
+                        .setNegativeButton("Отмена", null)
+                        .setPositiveButton("Удалить") { _, _ ->
+                            try {
+                                val updated = personalProtectionProfileStore.load().toMutableMap()
+                                updated.remove(key)
+                                personalProtectionProfileStore.save(updated)
+                                showTab(TAB_ANTIDOX)
+                            } catch (error: Exception) {
+                                showAntiDoxStorageError(error)
+                            }
+                        }
+                        .show()
+                }, LinearLayout.LayoutParams(0, dp(42), 1f))
+            }
+            item.addView(actions)
+            page.addView(item)
+            page.addView(space(6))
+        }
+
+        val checker = card()
+        checker.addView(text("ПРОВЕРКА ТЕКСТА ПЕРЕД ПУБЛИКАЦИЕЙ", 10f, UI_ACCENT, true))
+        checker.addView(space(6))
+        checker.addView(text(
+            "Вставь сюда черновик поста или описания. Проверка сравнит его с твоими сохранёнными значениями прямо на телефоне. Текст проверки не сохраняется.",
+            10.5f, UI_MUTED
+        ))
+        checker.addView(space(8))
+        val draftInput = EditText(this).apply {
+            hint = "Вставь текст для локальной проверки"
+            textSize = 13f
+            setTextColor(UI_TEXT)
+            setHintTextColor(UI_MUTED)
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 4
+            maxLines = 8
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            privateImeOptions = "noPersonalizedLearning"
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(UI_BACKGROUND, UI_BORDER, 13)
+        }
+        checker.addView(draftInput, fullWidth())
+        checker.addView(space(8))
+        checker.addView(actionButton("Проверить локально", true) {
+            val draft = draftInput.text?.toString().orEmpty()
+            if (draft.isBlank()) {
+                AlertDialog.Builder(this)
+                    .setMessage("Сначала вставь текст для проверки.")
+                    .setPositiveButton("ОК", null)
+                    .show()
+            } else {
+                try {
+                    val currentProfile = personalProtectionProfileStore.load()
+                    if (currentProfile.isEmpty()) {
+                        AlertDialog.Builder(this)
+                            .setMessage("Сначала добавь хотя бы одно собственное значение в профиль защиты.")
+                            .setPositiveButton("ОК", null)
+                            .show()
+                    } else {
+                        val matches = findAntiDoxMatches(draft, currentProfile)
+                        val message = if (matches.isEmpty()) {
+                            "Совпадений с сохранёнными значениями не найдено. Это не гарантирует безопасность текста: проверяются только точные локальные совпадения с заполненными категориями."
+                        } else {
+                            "В черновике найдены совпадения с категориями:\n\n" +
+                                matches.joinToString("\n") { "• $it" } +
+                                "\n\nУдали или измени эти сведения перед публикацией."
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle(if (matches.isEmpty()) "Совпадений нет" else "Найдены личные данные")
+                            .setMessage(message)
+                            .setPositiveButton("ОК", null)
+                            .show()
+                    }
+                } catch (error: Exception) {
+                    showAntiDoxStorageError(error)
+                }
+            }
+        }, fullWidth())
+        page.addView(checker)
+        page.addView(space(8))
+        page.addView(messageCard(
+            "ВАЖНО",
+            "Этот модуль не ищет людей в интернете и не отправляет твои данные поисковым ботам. Он пока проверяет только вставленный текст на совпадения с твоим локальным профилем. Не добавляй пароли, PIN-коды, банковские данные или номера документов."
+        ))
+        page.addView(space(8))
+        page.addView(smallButton("Удалить весь профиль") {
+            AlertDialog.Builder(this)
+                .setTitle("Удалить профиль защиты?")
+                .setMessage("Все сохранённые значения и ключ шифрования будут удалены с этого устройства. Отменить это действие нельзя.")
+                .setNegativeButton("Отмена", null)
+                .setPositiveButton("Удалить всё") { _, _ ->
+                    try {
+                        personalProtectionProfileStore.deleteAll()
+                        showTab(TAB_ANTIDOX)
+                    } catch (error: Exception) {
+                        showAntiDoxStorageError(error)
+                    }
+                }
+                .show()
+        }, fullWidth())
+    }
+
+    private fun antiDoxFieldLabels(): List<Pair<String, String>> = listOf(
+        "full_name" to "ФИО / имя",
+        "address_area" to "Адрес или район",
+        "phone" to "Номер телефона",
+        "email" to "Email",
+        "usernames" to "Никнеймы",
+        "school_work" to "Школа или место работы",
+        "profile_links" to "Ссылки на собственные профили"
+    )
+
+    private fun showAntiDoxFieldDialog(key: String, label: String) {
+        val input = EditText(this).apply {
+            hint = "Введи своё значение"
+            textSize = 16f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            privateImeOptions = "noPersonalizedLearning"
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            filters = arrayOf(InputFilter.LengthFilter(220))
+            maxLines = 1
+            setSingleLine(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(UI_BACKGROUND, UI_BORDER, 13)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(4), dp(18), dp(4))
+            addView(text(
+                "Значение будет храниться только в локальном зашифрованном профиле. Сохранённое значение не показывается на экране.",
+                11f, UI_MUTED
+            ))
+            addView(space(9))
+            addView(input, fullWidth())
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Защитить: $label")
+            .setView(content)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val value = input.text?.toString()?.trim().orEmpty()
+                if (value.length < 3) {
+                    AlertDialog.Builder(this)
+                        .setMessage("Добавь значение длиной не менее 3 символов.")
+                        .setPositiveButton("ОК", null)
+                        .show()
+                    return@setPositiveButton
+                }
+                try {
+                    val updated = personalProtectionProfileStore.load().toMutableMap()
+                    updated[key] = value
+                    personalProtectionProfileStore.save(updated)
+                    showTab(TAB_ANTIDOX)
+                } catch (error: Exception) {
+                    showAntiDoxStorageError(error)
+                }
+            }
+            .show()
+    }
+
+    private fun findAntiDoxMatches(draft: String, profile: Map<String, String>): List<String> {
+        val normalizedDraft = normalizeAntiDoxText(draft)
+        val digitDraft = draft.filter { it.isDigit() }
+        val labels = antiDoxFieldLabels().toMap()
+        return profile.mapNotNull { (key, value) ->
+            val normalizedValue = normalizeAntiDoxText(value)
+            val matched = if (key == "phone") {
+                val digits = value.filter { it.isDigit() }
+                digits.length >= 7 && digitDraft.contains(digits)
+            } else {
+                normalizedValue.length >= 3 && normalizedDraft.contains(normalizedValue)
+            }
+            if (matched) labels[key] else null
+        }.distinct()
+    }
+
+    private fun normalizeAntiDoxText(value: String): String =
+        value.lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
+            .replace(Regex("\\s+"), " ")
+
+    private fun showAntiDoxStorageError(error: Exception) {
+        AlertDialog.Builder(this)
+            .setTitle("Профиль не изменён")
+            .setMessage(error.message ?: "Не удалось прочитать или сохранить зашифрованный профиль.")
+            .setPositiveButton("ОК", null)
+            .show()
+    }
+
     private fun buildMore(page: LinearLayout) {
         buildHeader(page, "Ещё")
         page.addView(space(16))
@@ -937,6 +1180,7 @@ class MainActivity : Activity() {
         addQuickAction(page, "⌘", "Device Guard", "Состояние телефона") { showTab(TAB_DEVICE) }
         addQuickAction(page, "◷", "История", "Все события") { showTab(TAB_HISTORY) }
         addQuickAction(page, "⌘", "Консоль защиты", "Приватность и блокировка") { showTab(TAB_CONSOLE) }
+        addQuickAction(page, "✧", "ANTI-DOX PROFILE", "Твои данные · зашифровано локально") { showTab(TAB_ANTIDOX) }
         addQuickAction(page, "▤", "Личное хранилище", "Зашифрованные файлы") { showTab(TAB_VAULT) }
         addQuickAction(page, "◉", "Безопасные фото", "Очистить метаданные") { chooseSafePhoto() }
         addQuickAction(page, "▣", "Карантин", "Изолированные копии") { showTab(TAB_QUARANTINE) }
@@ -951,7 +1195,7 @@ class MainActivity : Activity() {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
         page.addView(space(8))
-        page.addView(text("Shield Protect 1.13", 10f, UI_MUTED))
+        page.addView(text("Shield Protect 1.27", 10f, UI_MUTED))
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
@@ -3473,6 +3717,7 @@ class MainActivity : Activity() {
         private const val TAB_VAULT = "secure_vault"
         private const val TAB_HISTORY = "history"
         private const val TAB_DEVICE = "device"
+        private const val TAB_ANTIDOX = "anti_dox_profile"
         private const val TAB_MORE = "more"
         private const val PREFS_NAME = "shield_local_data"
         private const val KEY_HISTORY = "history_json"
