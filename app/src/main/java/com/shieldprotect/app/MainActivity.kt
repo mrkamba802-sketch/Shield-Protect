@@ -410,35 +410,22 @@ class MainActivity : Activity() {
     }
 
     private fun buildScanner(page: LinearLayout) {
-        buildHeader(page, "Проверка приложений и файлов")
-        page.addView(space(21))
-        page.addView(text("СКАНИРОВАНИЕ", 10f, UI_ACCENT, true))
+        buildHeader(page, "Сканер")
+        page.addView(space(15))
+        page.addView(text("Проверка приложений и файлов", 22f, UI_TEXT, true))
         page.addView(space(5))
-        page.addView(text("Найди то, что требует внимания.", 23f, UI_TEXT, true))
-        page.addView(space(7))
-        page.addView(text(
-            "Проверка выполняется локально. Файлы не запускаются и не устанавливаются.",
-            12f, UI_MUTED
-        ))
-        page.addView(space(16))
-
+        page.addView(text("Локально · без запуска файлов", 11.5f, UI_MUTED))
+        page.addView(space(14))
+        actionPanel(page, "01", "Приложения", "Проверить установленные приложения", "Сканировать", true) {
+            startInstalledScan()
+        }
+        actionPanel(page, "02", "Файл", "APK, документы, архивы и изображения", "Выбрать файл", false) {
+            chooseFile()
+        }
         actionPanel(
-            page, "01", "Установленные приложения",
-            "Проверка сочетаний специальных возможностей, прав администратора и установки APK.",
-            "Запустить сканирование", true
-        ) { startInstalledScan() }
-
-        actionPanel(
-            page, "02", "Выбранный файл",
-            "Выбери APK, PDF, архив, изображение или другой файл. Проверим формат, размер и SHA-256.",
-            "Выбрать файл", false
-        ) { chooseFile() }
-
-        actionPanel(
-            page, "03", "Общая память телефона",
-            if (hasAllFilesAccess()) "Доступ выдан. Можно найти доступные APK в пользовательских папках."
-            else "Для автоматического поиска APK можно выдать специальный доступ Android. Это необязательно.",
-            if (hasAllFilesAccess()) "Сканировать общую память" else "Настроить доступ",
+            page, "03", "Общая память",
+            if (hasAllFilesAccess()) "Поиск доступных APK" else "Требуется доступ Android",
+            if (hasAllFilesAccess()) "Сканировать" else "Настроить доступ",
             false
         ) {
             if (hasAllFilesAccess()) {
@@ -447,29 +434,23 @@ class MainActivity : Activity() {
                 showQueuedScanDialog()
             } else openAllFilesAccessSettings()
         }
-
-        page.addView(space(15))
-        sectionHeading(page, "Автоматическая защита", "Настройки мониторинга")
-        buildAutoScanPanel(page)
         page.addView(space(10))
+        buildAutoScanPanel(page)
+        page.addView(space(8))
         buildRealtimeSection(page)
-
         if (isBusy) {
             page.addView(space(12))
-            page.addView(progressCard("Проверка выполняется…"))
+            page.addView(progressCard("Идёт проверка…"))
         }
         if (checkedAppCount > 0) {
-            page.addView(space(16))
-            sectionHeading(page, "Результат проверки", "Приложений: $checkedAppCount")
+            page.addView(space(14))
+            sectionHeading(page, "Результат", "$checkedAppCount приложений")
             if (appFindings.isEmpty()) {
-                page.addView(messageCard(
-                    "Сильных индикаторов не найдено",
-                    "Это не подтверждает абсолютную безопасность: сканер не анализирует закрытые данные и поведение процессов."
-                ))
+                page.addView(messageCard("Сильных индикаторов нет", "Это не гарантирует отсутствие угроз."))
             } else appFindings.forEach { page.addView(appFindingCard(it)) }
         }
         lastFileReport?.let { report ->
-            page.addView(space(16))
+            page.addView(space(12))
             sectionHeading(page, "Последний файл", report.detectedType)
             page.addView(selectedFileReportCard(report, pendingSelectedFile?.exists() == true))
         }
@@ -537,60 +518,27 @@ class MainActivity : Activity() {
     private fun buildAutoScanPanel(page: LinearLayout) {
         val enabled = preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)
         val lastScan = preferences.getLong(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SCAN, 0L)
-        val summary = preferences.getString(
-            ScheduledSecurityScanWorker.KEY_AUTO_LAST_SUMMARY,
-            "Автоматические проверки ещё не запускались."
-        ) ?: "Автоматические проверки ещё не запускались."
-        val lastText = if (lastScan > 0L) formatDate(lastScan) else "Пока нет данных"
-
+        val lastText = if (lastScan > 0L) formatDate(lastScan) else "Нет данных"
         val box = card()
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(
-            text("АВТОМАТИЧЕСКОЕ СКАНИРОВАНИЕ", 10f, UI_ACCENT, true),
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
-        val status = TextView(this).apply {
-            text = if (enabled) "ВКЛЮЧЕНО" else "ВЫКЛЮЧЕНО"
-            textSize = 9f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (enabled) 0xFF8FE5DB.toInt() else 0xFFFFC078.toInt())
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            background = rounded(
-                if (enabled) 0xFF12352F.toInt() else 0xFF46331C.toInt(),
-                if (enabled) 0xFF1F6859.toInt() else 0xFF805A2A.toInt(),
-                20
-            )
-        }
-        header.addView(status)
+        header.addView(text("АВТОПРОВЕРКА", 10f, UI_ACCENT, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(statusBadge(if (enabled) "ВКЛ" else "ВЫКЛ", enabled))
         box.addView(header)
-        box.addView(space(8))
-        box.addView(text(
-            if (enabled) "Приложения проверяются примерно каждые 6 часов; общая память — раз в сутки при выданном доступе."
-            else "Включи локальные плановые проверки. Android может переносить время запуска ради экономии батареи.",
-            11.5f, UI_MUTED
-        ))
-        box.addView(space(8))
-        box.addView(text("Последний запуск: $lastText", 10.5f, UI_MUTED))
-        box.addView(text(summary, 11f, UI_TEXT))
+        box.addView(space(7))
+        box.addView(text(if (enabled) "Проверка по расписанию активна" else "Плановые проверки отключены", 11.5f, UI_MUTED))
+        box.addView(space(4))
+        box.addView(text("Последняя: $lastText", 10f, UI_MUTED))
         box.addView(space(9))
-        box.addView(actionButton(
-            if (enabled) "Отключить автосканирование" else "Включить автосканирование",
-            enabled
-        ) {
+        box.addView(actionButton(if (enabled) "Отключить" else "Включить автопроверку", enabled) {
             setAutoScanEnabled(!preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false))
         }, fullWidth())
-        box.addView(space(6))
+        box.addView(space(5))
         box.addView(smallButton("Проверить сейчас") {
             ScanScheduler.runNow(this)
-            saveHistory(
-                "Автоскан",
-                "Ручной запуск фоновой проверки",
-                "Запущена задача WorkManager",
-                "Результат появится после выполнения Android-задачи."
-            )
+            saveHistory("Автоскан", "Ручная проверка", "Задача запущена", "")
             showQueuedScanDialog()
         }, fullWidth())
         page.addView(box)
@@ -702,48 +650,24 @@ class MainActivity : Activity() {
     private fun buildNotificationAccessPanel(page: LinearLayout) {
         val manager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
         val runtimeAllowed = hasNotificationRuntimePermission()
-        val appAllowed = manager.areNotificationsEnabled()
-        val blockedChannels = disabledNotificationChannels()
-        val ready = runtimeAllowed && appAllowed && blockedChannels.isEmpty()
-
-        val details = when {
-            !runtimeAllowed ->
-                "Android ещё не разрешил приложению отправлять уведомления. Нажми кнопку ниже, чтобы запросить разрешение."
-            !appAllowed ->
-                "Уведомления Shield Protect отключены в настройках Android. Включи их для приложения."
-            blockedChannels.isNotEmpty() ->
-                "Отключены каналы: ${blockedChannels.joinToString(", ")}. Включи нужные категории в настройках уведомлений."
-            else ->
-                "Уведомления разрешены. Предупреждения появляются при новых рискованных признаках во время включённых автопроверок или мониторинга."
-        }
-
+        val ready = runtimeAllowed && manager.areNotificationsEnabled() && disabledNotificationChannels().isEmpty()
         val box = card()
-        box.addView(text("Уведомления", 15f, UI_TEXT, true))
-        box.addView(space(5))
-        box.addView(text(
-            if (ready) "РАЗРЕШЕНЫ" else "ТРЕБУЮТ НАСТРОЙКИ",
-            9.5f,
-            if (ready) 0xFF8FE5DB.toInt() else 0xFFFFC078.toInt(),
-            true
-        ))
-        box.addView(space(6))
-        box.addView(text(details, 11.5f, UI_MUTED))
-        box.addView(space(10))
-        box.addView(actionButton(
-            when {
-                !runtimeAllowed -> "Разрешить уведомления"
-                !ready -> "Открыть настройки уведомлений"
-                else -> "Настроить уведомления"
-            },
-            !ready
-        ) {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(text("УВЕДОМЛЕНИЯ", 10f, UI_ACCENT, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(statusBadge(if (ready) "ВКЛ" else "ВЫКЛ", ready))
+        box.addView(header)
+        box.addView(space(7))
+        box.addView(text(if (ready) "Оповещения разрешены" else "Разреши уведомления в Android", 11.5f, UI_MUTED))
+        box.addView(space(8))
+        box.addView(actionButton(if (!runtimeAllowed) "Разрешить" else "Настроить", !ready) {
             if (!runtimeAllowed) requestNotificationAccess(REQUEST_APP_NOTIFICATIONS)
             else openNotificationSettings()
         }, fullWidth())
-        box.addView(space(6))
-        box.addView(smallButton("Отправить тестовое уведомление") {
-            sendTestNotification()
-        }, fullWidth())
+        box.addView(space(5))
+        box.addView(smallButton("Тест уведомления") { sendTestNotification() }, fullWidth())
         page.addView(box)
     }
 
@@ -904,50 +828,21 @@ class MainActivity : Activity() {
     private fun buildStorageAccessPanel(page: LinearLayout) {
         val granted = hasAllFilesAccess()
         val lastScan = preferences.getLong(SharedStorageScanWorker.KEY_LAST_SCAN, 0L)
-        val summary = preferences.getString(
-            SharedStorageScanWorker.KEY_LAST_SUMMARY,
-            "Сканирование общей памяти ещё не запускалось."
-        ) ?: "Сканирование общей памяти ещё не запускалось."
-        val lastText = if (lastScan > 0L) formatDate(lastScan) else "Пока нет данных"
-
+        val lastText = if (lastScan > 0L) formatDate(lastScan) else "Нет данных"
         val box = card()
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(text("ДОСТУП К ФАЙЛАМ", 10f, UI_ACCENT, true),
-            LinearLayout.LayoutParams(0, -2, 1f))
-        val badge = TextView(this).apply {
-            text = if (granted) "РАЗРЕШЁН" else "НЕ ВЫДАН"
-            textSize = 9f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (granted) 0xFF8FE5DB.toInt() else 0xFFFFC078.toInt())
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            background = rounded(
-                if (granted) 0xFF12352F.toInt() else 0xFF46331C.toInt(),
-                if (granted) 0xFF1F6859.toInt() else 0xFF805A2A.toInt(),
-                20
-            )
-        }
-        header.addView(badge)
+        header.addView(text("ДОСТУП К ФАЙЛАМ", 10f, UI_ACCENT, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(statusBadge(if (granted) "РАЗРЕШЁН" else "НЕ ВЫДАН", granted))
         box.addView(header)
         box.addView(space(7))
-        box.addView(text(
-            if (granted) {
-                "Доступ к общей памяти выдан. Доступны пользовательские папки; приватные каталоги других приложений остаются закрыты."
-            } else {
-                "Можно выдать специальный доступ Android для поиска APK в общей памяти. Выбор отдельных файлов и папок работает и без него."
-            },
-            11.5f, UI_MUTED
-        ))
-        box.addView(space(7))
-        box.addView(text("Последняя проверка: $lastText", 10.5f, UI_MUTED))
-        box.addView(text(summary, 10.5f, UI_TEXT))
+        box.addView(text(if (granted) "Поиск APK в доступных папках" else "Можно выбирать файлы вручную", 11.5f, UI_MUTED))
+        box.addView(space(4))
+        box.addView(text("Последняя проверка: $lastText", 10f, UI_MUTED))
         box.addView(space(9))
-        box.addView(actionButton(
-            if (granted) "Сканировать APK в общей памяти" else "Предоставить доступ к файлам",
-            granted
-        ) {
+        box.addView(actionButton(if (granted) "Сканировать APK" else "Настроить доступ", granted) {
             if (hasAllFilesAccess()) {
                 ScanScheduler.scanSharedStorageNow(this)
                 saveHistory("Файлы", "Сканирование общей памяти", "Поставлено в очередь", "")
@@ -956,9 +851,7 @@ class MainActivity : Activity() {
         }, fullWidth())
         if (!granted) {
             box.addView(space(5))
-            box.addView(smallButton("Выбрать только одну папку") {
-                chooseMonitorFolder()
-            }, fullWidth())
+            box.addView(smallButton("Выбрать папку") { chooseMonitorFolder() }, fullWidth())
         }
         page.addView(box)
     }
@@ -978,155 +871,71 @@ class MainActivity : Activity() {
 
 
     private fun buildIntelligence(page: LinearLayout) {
-        buildHeader(page, "Shield Intelligence")
-        page.addView(space(21))
-        page.addView(text("АНАЛИТИКА УГРОЗ", 10f, UI_ACCENT, true))
-        page.addView(space(5))
-        page.addView(text("Понимай каждый сигнал.", 23f, UI_TEXT, true))
-        page.addView(space(7))
-        page.addView(text(
-            "Локальный движок правил оценивает сочетания функций приложений и показывает причины для ручной проверки.",
-            12f, UI_MUTED
-        ))
-        page.addView(space(14))
-
+        buildHeader(page, "Анализ")
+        page.addView(space(16))
+        val model = PermissionMlModel.get(this)
         val engine = card()
-        engine.addView(text("ДВИЖОК ПРАВИЛ", 10f, UI_ACCENT, true))
+        engine.addView(text("ДВИЖОК АНАЛИЗА", 10f, UI_ACCENT, true))
         engine.addView(space(6))
-        engine.addView(text("Активен · работает офлайн", 17f, UI_TEXT, true))
-        engine.addView(space(5))
-        engine.addView(text(
-            "Проверяются сочетания чувствительных разрешений и компонентов. Отдельное обычное разрешение не означает, что приложение вредоносно.",
-            11.5f, UI_MUTED
-        ))
+        engine.addView(text("Работает офлайн", 18f, UI_TEXT, true))
+        engine.addView(text("Правила + ML по разрешениям APK", 11.5f, UI_MUTED))
         page.addView(engine)
 
-        val loadedModel = PermissionMlModel.get(this)
         val modelCard = card()
-        modelCard.addView(text("ML-МОДЕЛЬ", 10f, UI_ACCENT, true))
-        modelCard.addView(space(6))
-        modelCard.addView(text(
-            if (loadedModel != null) "Подключена · работает офлайн" else "Не удалось загрузить модель",
-            16f, UI_TEXT, true
-        ))
-        modelCard.addView(space(5))
-        modelCard.addView(text(
-            if (loadedModel != null) {
-                "Логистическая регрессия обучена на ${loadedModel.trainingSamples} примерах TUANDROMD. Используются ${loadedModel.featureCount} признака разрешений из манифеста APK. Порог сигнала: ${loadedModel.thresholdPercent}/100."
-            } else {
-                "Файл модели отсутствует или повреждён. В этом случае остаётся доступен локальный движок правил."
-            },
-            11.5f, UI_MUTED
-        ))
-        if (loadedModel?.validationAccuracyPercent != null) {
-            modelCard.addView(space(6))
-            modelCard.addView(text(
-                "Отложенная проверка учебного набора: accuracy ${loadedModel.validationAccuracyPercent}% · precision ${loadedModel.validationPrecisionPercent}% · recall ${loadedModel.validationRecallPercent}% · F1 ${loadedModel.validationF1Percent}%. Это не гарантия точности на современных приложениях.",
-                10.5f, UI_MUTED
-            ))
+        val modelReady = model != null
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        modelCard.addView(space(6))
+        row.addView(text("ML-МОДЕЛЬ", 10f, UI_ACCENT, true), LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(statusBadge(if (modelReady) "ГОТОВА" else "ОШИБКА", modelReady))
+        modelCard.addView(row)
+        modelCard.addView(space(8))
         modelCard.addView(text(
-            "Модель анализирует только объявленные разрешения. Она не читает API-вызовы или поведение во время работы; её балл не является реальной вероятностью заражения.",
-            10.5f, UI_MUTED
+            if (modelReady) "${model!!.featureCount} признаков · ${model.trainingSamples} примеров"
+            else "Модель не загружена",
+            13f, UI_TEXT, true
         ))
+        modelCard.addView(space(4))
+        modelCard.addView(text("Результат — ориентир для ручной проверки.", 10.5f, UI_MUTED))
         page.addView(modelCard)
 
         val signatures = card()
-        signatures.addView(text("БАЗА СИГНАТУР", 10f, UI_MUTED, true))
+        signatures.addView(text("БАЗА SHA-256", 10f, UI_ACCENT, true))
         signatures.addView(space(6))
-        signatures.addView(text("0 проверенных SHA-256", 16f, UI_TEXT, true))
-        signatures.addView(space(5))
-        signatures.addView(text(
-            "Проверенная и обновляемая база вредоносных хешей ещё не подключена.",
-            11.5f, UI_MUTED
-        ))
+        signatures.addView(text("0 проверенных сигнатур", 15f, UI_TEXT, true))
+        signatures.addView(text("База хешей пока не подключена.", 10.5f, UI_MUTED))
         page.addView(signatures)
 
-        page.addView(space(10))
-        sectionHeading(page, "Результаты на этом устройстве", "Последняя проверка")
-        if (appFindings.isEmpty()) {
-            emptyState(
-                page,
-                "✧",
-                "Нет сохранённых индикаторов",
-                "Запусти проверку установленных приложений во вкладке «Сканер»."
-            )
-        } else {
-            appFindings.forEach { finding -> page.addView(appFindingCard(finding)) }
-        }
         page.addView(space(8))
-        page.addView(text(
-            "Индикатор — повод проверить приложение, а не подтверждённое обнаружение вируса.",
-            10.5f, UI_MUTED
-        ))
+        sectionHeading(page, "Найденные сигналы", "")
+        if (appFindings.isEmpty()) {
+            emptyState(page, "✧", "Нет результатов", "Запусти сканирование приложений.")
+        } else appFindings.forEach { page.addView(appFindingCard(it)) }
     }
 
     private fun buildMore(page: LinearLayout) {
-        buildHeader(page, "Инструменты и настройки")
-        page.addView(space(21))
-        page.addView(text("ДОПОЛНИТЕЛЬНО", 10f, UI_ACCENT, true))
-        page.addView(space(5))
-        page.addView(text("Инструменты защиты", 24f, UI_TEXT, true))
-        page.addView(space(14))
-
-        addQuickAction(
-            page, "⌘", "Device Guard",
-            "Блокировка экрана, USB-отладка и патч безопасности"
-        ) { showTab(TAB_DEVICE) }
-
-        addQuickAction(
-            page, "◷", "История событий",
-            "Результаты проверок и действия с файлами"
-        ) { showTab(TAB_HISTORY) }
-
-        addQuickAction(
-            page, "⌘", "Консоль защиты",
-            "Локальные предупреждения и журнал событий приватности"
-        ) { showTab(TAB_CONSOLE) }
-
-        addQuickAction(
-            page, "◉", "Безопасная публикация фото",
-            "Проверка JPEG и создание отдельной EXIF-очищенной копии"
-        ) { chooseSafePhoto() }
-
-        addQuickAction(
-            page, "▤", "Защищённое хранилище",
-            "Личные файлы, зашифрованные ключом Android Keystore"
-        ) { showTab(TAB_VAULT) }
-
-        addQuickAction(
-            page, "▣", "Карантин",
-            "Управление сохранёнными копиями файлов"
-        ) { showTab(TAB_QUARANTINE) }
-
-        addQuickAction(
-            page, "✧", "Shield Intelligence",
-            "Статус движка правил, ML и базы сигнатур"
-        ) { showTab(TAB_INTELLIGENCE) }
-
+        buildHeader(page, "Ещё")
+        page.addView(space(16))
+        sectionHeading(page, "Защита", "")
+        addQuickAction(page, "⌘", "Device Guard", "Состояние телефона") { showTab(TAB_DEVICE) }
+        addQuickAction(page, "◷", "История", "Все события") { showTab(TAB_HISTORY) }
+        addQuickAction(page, "⌘", "Консоль защиты", "Приватность и блокировка") { showTab(TAB_CONSOLE) }
+        addQuickAction(page, "▤", "Личное хранилище", "Зашифрованные файлы") { showTab(TAB_VAULT) }
+        addQuickAction(page, "◉", "Безопасные фото", "Очистить метаданные") { chooseSafePhoto() }
+        addQuickAction(page, "▣", "Карантин", "Изолированные копии") { showTab(TAB_QUARANTINE) }
+        addQuickAction(page, "✧", "Анализ угроз", "Локальный движок и ML") { showTab(TAB_INTELLIGENCE) }
         page.addView(space(12))
-        sectionHeading(page, "Разрешения Android", "Настройки")
+        sectionHeading(page, "Настройки", "")
         buildNotificationAccessPanel(page)
-        page.addView(space(10))
-        page.addView(messageCard(
-            "Доступ к общей памяти",
-            if (hasAllFilesAccess()) {
-                "Специальный доступ выдан. Доступны пользовательские папки общей памяти."
-            } else {
-                "Специальный доступ не выдан. Отдельные файлы и выбранная папка по-прежнему доступны."
-            }
-        ))
-        page.addView(actionButton(
-            if (hasAllFilesAccess()) "Настроить доступ к файлам" else "Предоставить доступ к файлам",
-            false
-        ) { openAllFilesAccessSettings() }, fullWidth())
         page.addView(space(8))
-        page.addView(actionButton("Открыть настройки безопасности", false) {
+        buildStorageAccessPanel(page)
+        page.addView(space(8))
+        page.addView(actionButton("Настройки безопасности Android", false) {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
-        page.addView(space(14))
-        page.addView(text("Shield Protect 1.10 · Локальная обработка", 10.5f, UI_MUTED))
+        page.addView(space(8))
+        page.addView(text("Shield Protect 1.10", 10f, UI_MUTED))
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
@@ -1251,31 +1060,23 @@ class MainActivity : Activity() {
     private fun buildRealtimeSection(page: LinearLayout) {
         val selectedUri = preferences.getString(KEY_MONITOR_URI, null)
         val active = preferences.getBoolean(KEY_MONITOR_ACTIVE, false)
-        page.addView(text("Защита в реальном времени", 18f, Color.WHITE, true))
-        page.addView(space(7))
-        page.addView(messageCard(
-            if (active) "Мониторинг включён" else "Мониторинг выключен",
+        val box = card()
+        box.addView(text("МОНИТОРИНГ ПАПКИ", 10f, UI_ACCENT, true))
+        box.addView(space(7))
+        box.addView(text(
             when {
-                selectedUri == null -> "Сначала выбери доступную папку. На Android 11+ системный проводник может не разрешить выбрать сам каталог Downloads; для сканирования общей памяти можно отдельно выдать доступ ко всем файлам."
-                active -> "Shield Protect отслеживает новые APK в выбранной папке и проверяет их локально. Для работы Android показывает постоянное уведомление."
-                else -> "Папка выбрана. Включи мониторинг, чтобы проверять новые APK в этой папке."
-            }
+                selectedUri == null -> "Папка не выбрана"
+                active -> "Мониторинг включён"
+                else -> "Мониторинг выключен"
+            }, 14f, UI_TEXT, true
         ))
-        page.addView(actionButton("▤   Выбрать папку для мониторинга", false) {
-            chooseMonitorFolder()
-        }, fullWidth())
-        page.addView(space(7))
-        page.addView(actionButton(
-            if (active) "Остановить мониторинг" else "Включить мониторинг",
-            active
-        ) {
+        box.addView(space(8))
+        box.addView(actionButton("Выбрать папку", false) { chooseMonitorFolder() }, fullWidth())
+        box.addView(space(5))
+        box.addView(actionButton(if (active) "Остановить" else "Включить мониторинг", active) {
             if (active) stopMonitoring() else startMonitoring()
         }, fullWidth())
-        page.addView(space(5))
-        page.addView(text(
-            "Проверяются новые APK в корне выбранной папки, а не все файлы телефона. На Android 11+ каталог Downloads может быть недоступен для выбора через системный диалог папок; используй отдельное разрешение на общую память. Уведомление говорит о подозрительных сочетаниях признаков, а не о подтверждённом вирусе. Для надёжной работы на Huawei может потребоваться разрешить фоновую работу приложения.",
-            10.5f, 0xFF9FB5CB.toInt()
-        ))
+        page.addView(box)
     }
 
     private fun buildDeviceSecurity(page: LinearLayout) {
