@@ -67,6 +67,7 @@ class AppLockAccessibilityService : AccessibilityService() {
     private var targetPackage: String? = null
     private var activeUninstallTarget: String? = null
     private var uninstallAuthorizedTarget: String? = null
+    private var uninstallConfirmationVisible = false
     private var verifying = false
 
     private val prefs by lazy {
@@ -77,7 +78,8 @@ class AppLockAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         val config = serviceInfo
         config.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+            AccessibilityEvent.TYPE_VIEW_CLICKED
         config.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
         config.notificationTimeout = 80
         config.packageNames = null
@@ -88,55 +90,81 @@ class AppLockAccessibilityService : AccessibilityService() {
         targetPackage = null
         activeUninstallTarget = null
         uninstallAuthorizedTarget = null
+        uninstallConfirmationVisible = false
         removeLockOverlay()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val activePackage = event?.packageName?.toString() ?: return
-        if (isTransientPackage(activePackage)) return
+        val uninstallHost = isUninstallHost(activePackage)
+        // The permission controller can host Android's package-removal dialog.
+        // Do not discard it as a transient system window before checking uninstall.
+        if (isTransientPackage(activePackage) && !uninstallHost) return
         if (overlayView != null) return
 
         val isWindowTransition = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
 
-        // A PIN unlock belongs to one foreground app session. Keep it through
-        // content changes inside the app, but clear it as soon as another real
-        // app/system screen becomes foreground.
-        if (isWindowTransition) {
-            val unlockedPackage = prefs.getString(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE, null)
-            if (unlockedPackage != null && unlockedPackage != activePackage) {
-                prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
-                if (targetPackage == unlockedPackage) targetPackage = null
-            }
-        }
+        if (uninstallHost) {
+            val confirmationVisible = isUninstallConfirmationVisible()
 
-        // Keep the uninstall authorization across all Settings/installer screens.
-        // Their window contents can change during one removal operation.
-        if (isUninstallHost(activePackage)) {
+            // A confirmation dialog that disappears while Settings remains open
+            // means the user backed out or cancelled. Revoke the one-shot approval
+            // immediately, so opening the delete dialog again requires PIN again.
+            if (uninstallConfirmationVisible && !confirmationVisible) {
+                uninstallAuthorizedTarget = null
+                uninstallConfirmationVisible = false
+            }
+            if (confirmationVisible) uninstallConfirmationVisible = true
+
             val protectedTarget = findProtectedUninstallTarget()
             if (protectedTarget != null) {
                 val (targetName, targetLabel) = protectedTarget
                 if (activeUninstallTarget != targetName) {
                     activeUninstallTarget = targetName
                     uninstallAuthorizedTarget = null
+                    uninstallConfirmationVisible = confirmationVisible
                 }
                 targetPackage = activePackage
                 if (uninstallAuthorizedTarget == targetName) return
                 showLockOverlay(activePackage, targetLabel, targetName)
                 return
             }
-            if (activeUninstallTarget != null) return
+
+            // The installer can hide the app label while displaying its own
+            // confirmation page. Keep the tracked target and its PIN gate active.
+            val trackedTarget = activeUninstallTarget
+            if (trackedTarget != null) {
+                if (uninstallAuthorizedTarget == trackedTarget) return
+                val label = applicationLabel(trackedTarget) ?: "выбранное приложение"
+                targetPackage = activePackage
+                showLockOverlay(activePackage, label, trackedTarget)
+                return
+            }
         } else if (isWindowTransition && activeUninstallTarget != null) {
+            // Leaving Settings/package-installer ends the current removal attempt.
             activeUninstallTarget = null
             uninstallAuthorizedTarget = null
+            uninstallConfirmationVisible = false
             if (targetPackage != null && isUninstallHost(targetPackage!!)) {
                 targetPackage = null
             }
         }
 
+        // App launch authorization is changed only by real foreground-window
+        // transitions, never by button clicks or content changes inside the app.
         if (!isWindowTransition) return
 
-        val selected = prefs.getStringSet(AppLaunchLockPrefs.KEY_SELECTED_PACKAGES, emptySet())?.toSet() ?: emptySet()
-        if (activePackage !in selected) return
+        val selected = prefs.getStringSet(
+            AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
+            emptySet()
+        )?.toSet() ?: emptySet()
+        if (activePackage !in selected) {
+            val unlockedPackage = prefs.getString(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE, null)
+            if (unlockedPackage != null && unlockedPackage != activePackage) {
+                prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
+            }
+            return
+        }
 
         val unlocked = prefs.getString(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE, null)
         if (unlocked == activePackage) {
@@ -146,6 +174,37 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         targetPackage = activePackage
         showLockOverlay(activePackage)
+    }
+
+    private fun applicationLabel(protectedPackage: String): String? = try {
+        val info = packageManager.getApplicationInfo(protectedPackage, 0)
+        packageManager.getApplicationLabel(info).toString()
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun isUninstallConfirmationVisible(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val visibleText = StringBuilder()
+        appendNodeText(root, visibleText)
+        val screenText = visibleText.toString().lowercase(Locale.ROOT)
+        if (screenText.isBlank()) return false
+
+        val uninstallAction = listOf(
+            "удалить", "удаление", "uninstall", "remove app", "delete app"
+        ).any { screenText.contains(it) }
+        val cancelAction = listOf(
+            "отмена", "cancel", "не удалять", "keep app"
+        ).any { screenText.contains(it) }
+        val confirmationPhrase = listOf(
+            "вы уверены", "вы действительно хотите", "вы хотите удалить",
+            "удалить это приложение", "do you want to uninstall",
+            "are you sure", "uninstall this app", "remove this app"
+        ).any { screenText.contains(it) }
+
+        // Most Android/Huawei confirmation sheets expose both Cancel and Delete.
+        // The phrase check also covers full-screen installer confirmation pages.
+        return uninstallAction && (confirmationPhrase || cancelAction)
     }
 
         private fun isTransientPackage(activePackage: String): Boolean {
@@ -198,13 +257,8 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         return protectedPackages.asSequence()
             .mapNotNull { protectedPackage ->
-                try {
-                    val info = packageManager.getApplicationInfo(protectedPackage, 0)
-                    val label = packageManager.getApplicationLabel(info).toString()
-                    if (label.isBlank()) null else protectedPackage to label
-                } catch (_: Exception) {
-                    null
-                }
+                val label = applicationLabel(protectedPackage)
+                if (label.isNullOrBlank()) null else protectedPackage to label
             }
             .firstOrNull { (_, label) ->
                 screenText.contains(label.lowercase(Locale.ROOT))
@@ -458,6 +512,7 @@ class AppLockAccessibilityService : AccessibilityService() {
             targetPackage = null
             activeUninstallTarget = null
             uninstallAuthorizedTarget = null
+            uninstallConfirmationVisible = false
             prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
             removeLockOverlay()
         }
