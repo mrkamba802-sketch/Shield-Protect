@@ -3016,6 +3016,7 @@ class MainActivity : Activity() {
         private const val EXTRA_OPEN_CONSOLE = "open_privacy_console"
         private const val KEY_PRIVACY_ALERTS_ENABLED = "privacy_alerts_enabled"
         private const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"
+        private const val KEY_APP_LOCK_ACCESSIBILITY_PROMPT_SHOWN = "app_lock_accessibility_prompt_shown"
         private const val ALLOWED_AUTHENTICATORS =
             BiometricManager.Authenticators.BIOMETRIC_STRONG or
                 BiometricManager.Authenticators.DEVICE_CREDENTIAL
