@@ -102,7 +102,12 @@ class AppLockAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val activePackage = event?.packageName?.toString() ?: return
-        if (isInputMethod(activePackage) || activePackage == "com.android.systemui") return
+        if (isTransientPackage(activePackage)) {
+            // A keyboard, permission prompt or system shade is not an app exit.
+            // Cancel any pending session reset while one of these overlays is visible.
+            cancelPendingAppUnlockReset()
+            return
+        }
 
         // The lock overlay is modal: do not react to accessibility events generated
         // while the user is entering the PIN.
