@@ -3,6 +3,8 @@ package com.shieldprotect.app
 import android.app.Activity
 import android.Manifest
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ContentValues
 import android.app.PendingIntent
 import android.app.KeyguardManager
 import android.content.Intent
@@ -14,6 +16,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.os.Build
@@ -27,6 +30,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,6 +54,7 @@ class MainActivity : Activity() {
     private var pendingSelectedFileName: String = "selected-file"
     private var pendingMonitoringStart = false
     private var pendingExportFile: File? = null
+    private var pendingSafePhoto: File? = null
 
     private var appFindings: List<AppFinding> = emptyList()
     private var checkedAppCount = 0
@@ -118,6 +123,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         pendingSelectedFile?.delete()
+        pendingSafePhoto?.delete()
         super.onDestroy()
     }
 
@@ -175,7 +181,7 @@ class MainActivity : Activity() {
         navButtons = buttons
         root.addView(nav)
         setContentView(root)
-        showTab(TAB_HOME)
+        showTab(if (intent.getBooleanExtra(EXTRA_OPEN_CONSOLE, false)) TAB_CONSOLE else TAB_HOME)
     }
 
     private fun showTab(tab: String) {
@@ -199,6 +205,7 @@ class MainActivity : Activity() {
             TAB_SCANNER -> buildScanner(page)
             TAB_INTELLIGENCE -> buildIntelligence(page)
             TAB_QUARANTINE -> buildQuarantine(page)
+            TAB_CONSOLE -> buildPrivacyConsole(page)
             TAB_HISTORY -> buildHistory(page)
             TAB_DEVICE -> buildDeviceSecurity(page)
             TAB_MORE -> buildMore(page)
@@ -207,7 +214,7 @@ class MainActivity : Activity() {
     }
 
     private fun navigationDestination(tab: String): String = when (tab) {
-        TAB_HISTORY, TAB_DEVICE, TAB_MORE -> TAB_MORE
+        TAB_HISTORY, TAB_DEVICE, TAB_CONSOLE, TAB_MORE -> TAB_MORE
         else -> tab
     }
 
@@ -251,7 +258,7 @@ class MainActivity : Activity() {
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
 
         val version = TextView(this).apply {
-            text = "v1.8"
+            text = "v1.9"
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_ACCENT)
@@ -368,6 +375,12 @@ class MainActivity : Activity() {
         }
         addQuickAction(page, "▣", "Файлы и карантин", "Доступ к памяти, проверка APK и изоляция копий") {
             showTab(TAB_QUARANTINE)
+        }
+        addQuickAction(page, "◉", "Безопасная публикация фото", "Найти и удалить чувствительные EXIF-поля из копии JPEG") {
+            chooseSafePhoto()
+        }
+        addQuickAction(page, "⌘", "Консоль защиты", "Предупреждения о приватности и локальный журнал") {
+            showTab(TAB_CONSOLE)
         }
 
         page.addView(space(10))
@@ -642,6 +655,13 @@ class MainActivity : Activity() {
                     android.app.NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
                     description = "Предупреждения о новых рискованных признаках в APK из общей памяти"
+                },
+                android.app.NotificationChannel(
+                    PRIVACY_ALERT_CHANNEL_ID,
+                    "Защита фото и приватности",
+                    android.app.NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Предупреждения, когда в выбранном JPEG найдены чувствительные EXIF-поля."
                 }
             )
         )
@@ -658,7 +678,8 @@ class MainActivity : Activity() {
         val channels = listOf(
             RealtimeProtectionService.CHANNEL_ID to "Мониторинг папки",
             ScheduledSecurityScanWorker.CHANNEL_ID to "Автоматические проверки",
-            SharedStorageScanWorker.CHANNEL_ID to "Проверка общей памяти"
+            SharedStorageScanWorker.CHANNEL_ID to "Проверка общей памяти",
+            PRIVACY_ALERT_CHANNEL_ID to "Защита фото и приватности"
         )
         return channels.filter { (id, _) ->
             manager.getNotificationChannel(id)?.importance ==
@@ -1054,6 +1075,16 @@ class MainActivity : Activity() {
         ) { showTab(TAB_HISTORY) }
 
         addQuickAction(
+            page, "⌘", "Консоль защиты",
+            "Локальные предупреждения и журнал событий приватности"
+        ) { showTab(TAB_CONSOLE) }
+
+        addQuickAction(
+            page, "◉", "Безопасная публикация фото",
+            "Проверка JPEG и создание отдельной EXIF-очищенной копии"
+        ) { chooseSafePhoto() }
+
+        addQuickAction(
             page, "▣", "Карантин",
             "Управление сохранёнными копиями файлов"
         ) { showTab(TAB_QUARANTINE) }
@@ -1084,7 +1115,7 @@ class MainActivity : Activity() {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
         page.addView(space(14))
-        page.addView(text("Shield Protect 1.8 · Локальная обработка", 10.5f, UI_MUTED))
+        page.addView(text("Shield Protect 1.9 · Локальная обработка", 10.5f, UI_MUTED))
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
@@ -1589,6 +1620,7 @@ class MainActivity : Activity() {
         if (resultCode != RESULT_OK || data?.data == null) return
         val uri = data.data!!
         when (requestCode) {
+            REQUEST_SAFE_PHOTO -> inspectSafePhoto(uri)
             REQUEST_FILE -> inspectSelectedFile(uri)
             REQUEST_EXPORT -> exportQuarantinedFile(uri)
             REQUEST_FOLDER -> {
@@ -1608,6 +1640,253 @@ class MainActivity : Activity() {
                     .show()
             }
         }
+    }
+
+    private fun chooseSafePhoto() {
+        if (isBusy) return
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/jpeg"
+        }
+        startActivityForResult(intent, REQUEST_SAFE_PHOTO)
+    }
+
+    private fun inspectSafePhoto(uri: Uri) {
+        if (isBusy) return
+        setBusy(true)
+        thread(name = "shield-photo-privacy-check") {
+            try {
+                val input = contentResolver.openInputStream(uri)
+                    ?: throw IllegalArgumentException("Не удалось открыть выбранное фото.")
+                val result = PhotoMetadataSanitizer.createSafeCopy(input, cacheDir)
+                runOnUiThread {
+                    setBusy(false)
+                    val outcome = if (result.hasSensitiveMetadata) {
+                        "Найдены личные EXIF-поля: ${result.foundLabels.joinToString(", ")}."
+                    } else {
+                        "Известные чувствительные EXIF-поля не обнаружены."
+                    }
+                    saveHistory(
+                        "Приватность",
+                        "Проверка фото перед публикацией",
+                        outcome,
+                        "Создана отдельная JPEG-копия; оригинал не изменён. Удалено полей: ${result.removedFieldCount}."
+                    )
+                    if (result.hasSensitiveMetadata) sendPrivacyAlert()
+                    showSafePhotoResult(result)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    setBusy(false)
+                    val reason = error.message ?: "Неизвестная ошибка."
+                    saveHistory("Приватность", "Проверка фото", "Не выполнена", reason)
+                    AlertDialog.Builder(this)
+                        .setTitle("Не удалось подготовить фото")
+                        .setMessage(reason)
+                        .setPositiveButton("Открыть консоль") { _, _ -> showTab(TAB_CONSOLE) }
+                        .setNegativeButton("Закрыть", null)
+                        .show()
+                }
+            }
+        }
+        showTab(currentTab)
+    }
+
+    private fun showSafePhotoResult(result: PhotoSanitizationResult) {
+        pendingSafePhoto?.delete()
+        pendingSafePhoto = result.safeCopy
+
+        val details = if (result.hasSensitiveMetadata) {
+            "Обнаружено: ${result.foundLabels.joinToString(", ")}. Удалено EXIF-полей: ${result.removedFieldCount}."
+        } else {
+            "В проверяемых EXIF-полях не найдено известных сведений о месте, времени, камере или владельце."
+        }
+        val message = details +
+            "\\n\\nОригинал не изменён. Создана отдельная JPEG-копия." +
+            "\\n\\nОграничение: эта версия проверяет перечисленные EXIF-поля, но не распознаёт лица, надписи и детали на самом изображении и не проверяет все возможные XMP/IPTC-данные."
+
+        AlertDialog.Builder(this)
+            .setTitle(if (result.hasSensitiveMetadata) "Найдены личные метаданные" else "Проверка завершена")
+            .setMessage(message)
+            .setNegativeButton("Отмена") { _, _ ->
+                pendingSafePhoto?.delete()
+                pendingSafePhoto = null
+                showTab(TAB_CONSOLE)
+            }
+            .setNeutralButton("Консоль") { _, _ ->
+                pendingSafePhoto?.delete()
+                pendingSafePhoto = null
+                showTab(TAB_CONSOLE)
+            }
+            .setPositiveButton("Поделиться очищенной копией") { _, _ ->
+                val file = pendingSafePhoto
+                pendingSafePhoto = null
+                if (file != null) shareSafePhoto(file)
+            }
+            .setOnCancelListener {
+                pendingSafePhoto?.delete()
+                pendingSafePhoto = null
+            }
+            .show()
+    }
+
+    private fun shareSafePhoto(file: File) {
+        try {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, "ShieldProtect_Safe_${System.currentTimeMillis()}.jpg")
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(
+                    MediaStore.Images.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_PICTURES + "/ShieldProtect"
+                )
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val savedUri = contentResolver.insert(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                values
+            ) ?: throw IllegalStateException("Не удалось сохранить очищенную копию.")
+
+            try {
+                val output = contentResolver.openOutputStream(savedUri, "w")
+                    ?: throw IllegalStateException("Не удалось записать очищенную копию.")
+                file.inputStream().use { input ->
+                    output.use { input.copyTo(it) }
+                }
+                val readyValues = ContentValues().apply {
+                    put(MediaStore.Images.Media.IS_PENDING, 0)
+                }
+                contentResolver.update(savedUri, readyValues, null, null)
+            } catch (error: Exception) {
+                contentResolver.delete(savedUri, null, null)
+                throw error
+            }
+
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/jpeg"
+                putExtra(Intent.EXTRA_STREAM, savedUri)
+                clipData = ClipData.newUri(contentResolver, "Очищенное фото", savedUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            saveHistory(
+                "Приватность",
+                "Подготовка фото к публикации",
+                "Очищенная копия передана в меню «Поделиться»",
+                "Копия сохранена в Pictures/ShieldProtect; исходный файл не изменён."
+            )
+            startActivity(Intent.createChooser(shareIntent, "Поделиться очищенным фото"))
+        } catch (error: Exception) {
+            AlertDialog.Builder(this)
+                .setTitle("Не удалось поделиться копией")
+                .setMessage(error.message ?: "Попробуй ещё раз.")
+                .setPositiveButton("Открыть консоль") { _, _ -> showTab(TAB_CONSOLE) }
+                .setNegativeButton("Закрыть", null)
+                .show()
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun sendPrivacyAlert() {
+        if (!preferences.getBoolean(KEY_PRIVACY_ALERTS_ENABLED, true) || !canDeliverNotifications()) {
+            return
+        }
+        try {
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
+            val pending = PendingIntent.getActivity(
+                this,
+                PRIVACY_NOTIFICATION_REQUEST_CODE,
+                Intent(this, MainActivity::class.java).putExtra(EXTRA_OPEN_CONSOLE, true),
+                flags
+            )
+            val notification = android.app.Notification.Builder(
+                this,
+                PRIVACY_ALERT_CHANNEL_ID
+            )
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle("Проверь фото перед публикацией")
+                .setContentText("В выбранном снимке найдены личные EXIF-метаданные.")
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .build()
+
+            (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager)
+                .notify(PRIVACY_NOTIFICATION_ID, notification)
+        } catch (_: Exception) {
+            // The event remains in the local console even if Android blocks notifications.
+        }
+    }
+
+    private fun buildPrivacyConsole(page: LinearLayout) {
+        buildHeader(page, "Локальная консоль приватности")
+        page.addView(space(20))
+        page.addView(text("МОНИТОРИНГ ПРИВАТНОСТИ", 10f, UI_ACCENT, true))
+        page.addView(space(5))
+        page.addView(text("Консоль защиты", 25f, UI_TEXT, true))
+        page.addView(space(8))
+        page.addView(text(
+            "Локальные предупреждения о личных EXIF-данных в фото, которые ты сам выбираешь для проверки.",
+            12f, UI_MUTED
+        ))
+        page.addView(space(14))
+
+        val settings = card()
+        settings.addView(text("Оповещения", 14f, UI_TEXT, true))
+        settings.addView(space(5))
+        settings.addView(text(
+            "Уведомлять, если в выбранном JPEG обнаружены чувствительные EXIF-поля.",
+            11f, UI_MUTED
+        ))
+        settings.addView(space(8))
+        val alertSwitch = Switch(this).apply {
+            text = "Включить push-уведомления"
+            textSize = 12f
+            setTextColor(UI_TEXT)
+            isChecked = preferences.getBoolean(KEY_PRIVACY_ALERTS_ENABLED, true)
+            setOnCheckedChangeListener { _, checked ->
+                preferences.edit().putBoolean(KEY_PRIVACY_ALERTS_ENABLED, checked).apply()
+            }
+        }
+        settings.addView(alertSwitch)
+        settings.addView(space(7))
+        settings.addView(smallButton("Настройки уведомлений") {
+            openNotificationSettings()
+        }, fullWidth())
+        page.addView(settings)
+
+        page.addView(space(8))
+        page.addView(actionButton("Проверить JPEG перед публикацией", true) {
+            chooseSafePhoto()
+        }, fullWidth())
+
+        page.addView(space(13))
+        sectionHeading(page, "События", "Локальный журнал")
+        val events = historyEntries().filter { it.category == "Приватность" }.take(12)
+        val terminal = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 10.5f
+            setTextColor(0xFF8FE5DB.toInt())
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            background = rounded(0xFF06131E.toInt(), UI_BORDER, 15)
+            text = if (events.isEmpty()) {
+                "> Консоль готова. Событий пока нет."
+            } else {
+                events.joinToString("\\n") { entry ->
+                    "> ${formatDate(entry.time)} | ${entry.outcome}"
+                }
+            }
+        }
+        page.addView(terminal, fullWidth())
+        page.addView(space(10))
+        page.addView(messageCard(
+            "ВАЖНО: ЧТО МОЖЕТ ОБНАРУЖИТЬ КОНСОЛЬ",
+            "Она предупреждает о метаданных в фото, выбранном внутри Shield Protect. Android не сообщает обычному приложению, что другой человек пытается опубликовать твои данные в соцсети или на сайте. Консоль не следит за чужими аккаунтами и не сканирует интернет."
+        ))
+        page.addView(space(8))
+        page.addView(text(
+            "Журнал хранится только на устройстве. Точные координаты и значения метаданных в уведомления не добавляются.",
+            10.5f, UI_MUTED
+        ))
     }
 
     private fun inspectSelectedFile(uri: Uri) {
@@ -2326,6 +2605,7 @@ class MainActivity : Activity() {
         private const val TAB_SCANNER = "scanner"
         private const val TAB_INTELLIGENCE = "intelligence"
         private const val TAB_QUARANTINE = "quarantine"
+        private const val TAB_CONSOLE = "privacy_console"
         private const val TAB_HISTORY = "history"
         private const val TAB_DEVICE = "device"
         private const val TAB_MORE = "more"
@@ -2342,6 +2622,12 @@ class MainActivity : Activity() {
         private const val REQUEST_APP_NOTIFICATIONS = 2046
         private const val TEST_NOTIFICATION_REQUEST_CODE = 2047
         private const val TEST_NOTIFICATION_ID = 4399
+        private const val PRIVACY_ALERT_CHANNEL_ID = "privacy_guard"
+        private const val PRIVACY_NOTIFICATION_REQUEST_CODE = 2050
+        private const val PRIVACY_NOTIFICATION_ID = 4401
+        private const val EXTRA_OPEN_CONSOLE = "open_privacy_console"
+        private const val KEY_PRIVACY_ALERTS_ENABLED = "privacy_alerts_enabled"
+        private const val REQUEST_SAFE_PHOTO = 2048
         private const val REQUEST_FILE = 2041
         private const val REQUEST_EXPORT = 2042
         private const val REQUEST_FOLDER = 2043
