@@ -386,13 +386,16 @@ class AppLockAccessibilityService : AccessibilityService() {
             }
         }
 
+        // Keep the PIN card anchored above the keyboard. Center + ADJUST_RESIZE
+        // caused it to jump vertically whenever the IME animated in or out.
         root.addView(panel, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.CENTER
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
         ).apply {
             leftMargin = dp(22)
             rightMargin = dp(22)
+            topMargin = dp(48)
         })
 
         val params = WindowManager.LayoutParams(
@@ -404,7 +407,7 @@ class AppLockAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
 
         try {
