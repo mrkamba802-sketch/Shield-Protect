@@ -95,14 +95,15 @@ object PhotoMetadataSanitizer {
                 if (foundTags.any { it in ownerTags }) add("имя автора, комментарии или описание")
             }
 
-            safeCopy = File.createTempFile("shield-photo-safe-", ".jpg", cacheDir)
-            original.copyTo(safeCopy, overwrite = true)
+            val outputFile = File.createTempFile("shield-photo-safe-", ".jpg", cacheDir)
+            safeCopy = outputFile
+            original.copyTo(outputFile, overwrite = true)
 
-            val outputExif = ExifInterface(safeCopy.absolutePath)
+            val outputExif = ExifInterface(outputFile.absolutePath)
             sensitiveTags.forEach { tag -> outputExif.setAttribute(tag, null) }
             outputExif.saveAttributes()
 
-            val verifiedExif = ExifInterface(safeCopy.absolutePath)
+            val verifiedExif = ExifInterface(outputFile.absolutePath)
             val remainingTags = sensitiveTags.filter { tag ->
                 !verifiedExif.getAttribute(tag).isNullOrBlank()
             }
@@ -111,7 +112,7 @@ object PhotoMetadataSanitizer {
             }
 
             return PhotoSanitizationResult(
-                safeCopy = safeCopy,
+                safeCopy = outputFile,
                 foundLabels = labels,
                 removedFieldCount = foundTags.size
             )
