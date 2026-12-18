@@ -317,7 +317,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.19"
+            text = "1.20"
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
@@ -2105,12 +2105,29 @@ class MainActivity : Activity() {
 
     private fun appLaunchChoices(): List<Pair<String, String>> {
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return packageManager.queryIntentActivities(launcher, PackageManager.MATCH_ALL)
+        val choices = packageManager.queryIntentActivities(launcher, PackageManager.MATCH_ALL)
             .mapNotNull { resolved ->
                 val info = resolved.activityInfo ?: return@mapNotNull null
                 if (info.packageName == packageName) null
                 else info.packageName to resolved.loadLabel(packageManager).toString()
+            }.toMutableList()
+
+        // Ensure these two exact apps are visible/selectable even on OEM launchers
+        // that omit their launcher activities from the standard query.
+        listOf("com.android.settings", "com.android.vending").forEach { protectedPackage ->
+            if (choices.none { it.first == protectedPackage }) {
+                try {
+                    val info = packageManager.getApplicationInfo(protectedPackage, 0)
+                    choices.add(
+                        protectedPackage to packageManager.getApplicationLabel(info).toString()
+                    )
+                } catch (_: Exception) {
+                    // The package is not installed on this device.
+                }
             }
+        }
+
+        return choices
             .distinctBy { it.first }
             .sortedBy { it.second.lowercase(Locale.getDefault()) }
     }
@@ -2186,6 +2203,12 @@ class MainActivity : Activity() {
             .filter { isDefaultAppLockTarget(it.first, it.second) }
             .map { it.first }
         selected.addAll(defaults)
+        // Add the requested core apps by exact package ID only.
+        // No other Google package is included by this rule.
+        selected.addAll(
+            listOf("com.android.settings", "com.android.vending")
+                .filter { protectedPackage -> appLaunchChoices().any { it.first == protectedPackage } }
+        )
         preferences.edit()
             .putStringSet(AppLaunchLockPrefs.KEY_SELECTED_PACKAGES, selected.toSet())
             .putBoolean(AppLaunchLockPrefs.KEY_CONFIGURED, true)
@@ -2193,6 +2216,10 @@ class MainActivity : Activity() {
     }
 
     private fun isDefaultAppLockTarget(packageName: String, label: String): Boolean {
+        // Exact package matches only: Settings and Google Play, not Google apps/services.
+        if (packageName == "com.android.settings" || packageName == "com.android.vending") {
+            return true
+        }
         val value = (packageName + " " + label).lowercase(Locale.getDefault())
         val words = value.split(Regex("[^a-zа-я0-9]+"))
         return listOf(
