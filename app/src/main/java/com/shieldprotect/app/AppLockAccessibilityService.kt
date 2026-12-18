@@ -241,7 +241,7 @@ class AppLockAccessibilityService : AccessibilityService() {
 
             thread(name = "shield-app-pin-check") {
                 val accepted = AppLaunchLockPin.verify(candidate)
-                post {
+                root.post {
                     verifying = false
                     if (overlayView == null || targetPackage != packageToUnlock) return@post
                     unlockButton.isEnabled = true
