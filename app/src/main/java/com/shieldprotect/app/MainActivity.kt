@@ -317,7 +317,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.18"
+            text = "1.19"
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
