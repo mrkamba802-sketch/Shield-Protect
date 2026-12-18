@@ -21,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.provider.Settings
 import java.security.MessageDigest
+import java.util.Locale
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import kotlin.concurrent.thread
@@ -69,6 +70,8 @@ internal object AppLaunchLockPin {
 class AppLockAccessibilityService : AccessibilityService() {
     private var overlayView: FrameLayout? = null
     private var targetPackage: String? = null
+    private var activeUninstallTarget: String? = null
+    private var uninstallAuthorizedTarget: String? = null
     private var verifying = false
 
     private val prefs by lazy {
@@ -78,7 +81,8 @@ class AppLockAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         val config = serviceInfo
-        config.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        config.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         config.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
         config.notificationTimeout = 80
         config.packageNames = null
@@ -87,12 +91,54 @@ class AppLockAccessibilityService : AccessibilityService() {
         // Never keep a previous session unlocked after the service reconnects.
         prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
         targetPackage = null
+        activeUninstallTarget = null
+        uninstallAuthorizedTarget = null
         removeLockOverlay()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val activePackage = event?.packageName?.toString() ?: return
         if (isInputMethod(activePackage) || activePackage == "com.android.systemui") return
+
+        // Check system Settings/installer screens before the ordinary app-launch gate.
+        // This is a best-effort PIN gate for visible uninstall confirmation screens.
+        if (isUninstallHost(activePackage)) {
+            val protectedTarget = findProtectedUninstallTarget()
+            if (protectedTarget != null) {
+                val (targetName, targetLabel) = protectedTarget
+                if (uninstallAuthorizedTarget == targetName && overlayView == null) {
+                    activeUninstallTarget = targetName
+                    targetPackage = activePackage
+                    return
+                }
+                if (activeUninstallTarget != targetName ||
+                    overlayView == null ||
+                    targetPackage != activePackage
+                ) {
+                    activeUninstallTarget = targetName
+                    showLockOverlay(activePackage, targetLabel, targetName)
+                }
+                return
+            }
+
+            // A temporarily unavailable accessibility tree must not uncover the
+            // uninstall screen while the PIN overlay is already visible.
+            if (activeUninstallTarget != null && overlayView != null &&
+                targetPackage == activePackage
+            ) return
+
+            if (activeUninstallTarget != null) {
+                activeUninstallTarget = null
+                uninstallAuthorizedTarget = null
+                if (targetPackage == activePackage) {
+                    targetPackage = null
+                    removeLockOverlay()
+                }
+            }
+        } else if (activeUninstallTarget != null) {
+            activeUninstallTarget = null
+            uninstallAuthorizedTarget = null
+        }
 
         val selected = prefs.getStringSet(
             AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
@@ -117,6 +163,72 @@ class AppLockAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun isUninstallHost(activePackage: String): Boolean =
+        activePackage in setOf(
+            "com.android.settings",
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+            "com.huawei.packageinstaller",
+            "com.huawei.systemmanager",
+            "com.android.vending",
+            "com.huawei.appmarket"
+        )
+
+    private fun findProtectedUninstallTarget(): Pair<String, String>? {
+        val root = rootInActiveWindow ?: return null
+        val visibleText = StringBuilder()
+        appendNodeText(root, visibleText)
+        val screenText = visibleText.toString().lowercase(Locale.ROOT)
+        if (screenText.isBlank()) return null
+
+        val uninstallActionVisible = listOf(
+            "uninstall",
+            "удалить",
+            "удаление",
+            "деинстал",
+            "remove app",
+            "delete app"
+        ).any { screenText.contains(it) }
+        if (!uninstallActionVisible) return null
+
+        val protectedPackages = prefs.getStringSet(
+            AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
+            emptySet()
+        )?.toMutableSet() ?: mutableSetOf()
+        // Shield Protect itself is always included in the protected removal list.
+        protectedPackages.add(packageName)
+
+        return protectedPackages.asSequence()
+            .mapNotNull { protectedPackage ->
+                try {
+                    val info = packageManager.getApplicationInfo(protectedPackage, 0)
+                    val label = packageManager.getApplicationLabel(info).toString()
+                    if (label.isBlank()) null else protectedPackage to label
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            .firstOrNull { (_, label) ->
+                screenText.contains(label.lowercase(Locale.ROOT))
+            }
+    }
+
+    private fun appendNodeText(
+        node: android.view.accessibility.AccessibilityNodeInfo,
+        output: StringBuilder,
+        depth: Int = 0
+    ) {
+        if (depth > 28 || output.length > 12_000) return
+        node.text?.toString()?.let { output.append(' ').append(it) }
+        node.contentDescription?.toString()?.let { output.append(' ').append(it) }
+        for (index in 0 until node.childCount) {
+            val child = try { node.getChild(index) } catch (_: Exception) { null }
+            if (child != null) appendNodeText(child, output, depth + 1)
+        }
+    }
+
     override fun onInterrupt() {
         removeLockOverlay()
     }
@@ -134,13 +246,19 @@ class AppLockAccessibilityService : AccessibilityService() {
         return !imePackage.isNullOrBlank() && activePackage == imePackage
     }
 
-    private fun showLockOverlay(packageToUnlock: String) {
-        if (overlayView != null && targetPackage == packageToUnlock) return
+    private fun showLockOverlay(
+        packageToUnlock: String,
+        protectedAppLabel: String? = null,
+        uninstallTarget: String? = null
+    ) {
+        if (overlayView != null && targetPackage == packageToUnlock &&
+            activeUninstallTarget == uninstallTarget
+        ) return
         removeLockOverlay()
         targetPackage = packageToUnlock
         verifying = false
 
-        val appLabel = try {
+        val appLabel = protectedAppLabel ?: try {
             val appInfo = packageManager.getApplicationInfo(packageToUnlock, 0)
             packageManager.getApplicationLabel(appInfo).toString()
         } catch (_: Exception) {
@@ -170,7 +288,7 @@ class AppLockAccessibilityService : AccessibilityService() {
         panel.addView(space(12))
 
         val title = TextView(this).apply {
-            text = "Приложение заблокировано"
+            text = if (uninstallTarget == null) "Приложение заблокировано" else "Удаление защищено"
             textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.rgb(241, 245, 249))
@@ -180,7 +298,11 @@ class AppLockAccessibilityService : AccessibilityService() {
         panel.addView(space(7))
 
         val detail = TextView(this).apply {
-            text = "Введи PIN, чтобы открыть $appLabel"
+            text = if (uninstallTarget == null) {
+                "Введи PIN, чтобы открыть $appLabel"
+            } else {
+                "Введи PIN Shield Protect, чтобы продолжить удаление $appLabel"
+            }
             textSize = 13f
             setTextColor(Color.rgb(153, 166, 184))
             gravity = Gravity.CENTER
@@ -245,9 +367,15 @@ class AppLockAccessibilityService : AccessibilityService() {
                     unlockButton.isEnabled = true
                     unlockButton.text = "Разблокировать"
                     if (accepted) {
-                        prefs.edit()
-                            .putString(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE, packageToUnlock)
-                            .apply()
+                        if (uninstallTarget == null) {
+                            prefs.edit()
+                                .putString(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE, packageToUnlock)
+                                .apply()
+                        } else {
+                            // The PIN authorizes this visible uninstall flow only.
+                            uninstallAuthorizedTarget = uninstallTarget
+                            activeUninstallTarget = uninstallTarget
+                        }
                         targetPackage = packageToUnlock
                         removeLockOverlay()
                     } else {
