@@ -1081,47 +1081,30 @@ class MainActivity : Activity() {
 
     private fun buildDeviceSecurity(page: LinearLayout) {
         buildHeader(page, "Device Guard")
-        page.addView(space(21))
-        page.addView(text("ЗАЩИТА УСТРОЙСТВА", 10f, UI_ACCENT, true))
-        page.addView(space(5))
-        page.addView(text("Проверь настройки безопасности.", 23f, UI_TEXT, true))
-        page.addView(space(7))
-        page.addView(text(
-            "Это аудит доступных системных настроек и простых признаков Root, а не защита от любого взлома.",
-            12f, UI_MUTED
-        ))
         page.addView(space(15))
-
         val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         val secureLock = keyguard.isDeviceSecure
-        deviceStatusCard(page, "Блокировка экрана",
-            if (secureLock) "Установлена защищённая блокировка" else "Защищённая блокировка не обнаружена",
-            secureLock)
+        deviceStatusCard(page, "Блокировка экрана", if (secureLock) "Защищена" else "Не настроена", secureLock)
 
         val adbEnabled = try {
             Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
         } catch (_: Exception) { false }
-        deviceStatusCard(page, "USB-отладка",
-            if (adbEnabled) "Включена. Отключи, если не используешь разработку через USB." else "Отключена",
-            !adbEnabled)
+        deviceStatusCard(page, "USB-отладка", if (adbEnabled) "Включена" else "Выключена", !adbEnabled)
 
         val developerOptions = try {
             Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
         } catch (_: Exception) { false }
-        deviceStatusCard(page, "Параметры разработчика",
-            if (developerOptions) "Включены. Проверь, нужны ли они сейчас." else "Отключены",
-            !developerOptions)
+        deviceStatusCard(page, "Параметры разработчика", if (developerOptions) "Включены" else "Выключены", !developerOptions)
 
         val patch = Build.VERSION.SECURITY_PATCH ?: ""
         val patchAge = securityPatchAgeDays(patch)
-        val patchText = when {
-            patch.isBlank() -> "Система не сообщила дату патча безопасности"
-            patchAge == null -> "Последний патч: $patch"
-            patchAge > 365 -> "Последний патч: $patch · дата старше года"
-            else -> "Последний патч: $patch"
-        }
-        deviceStatusCard(page, "Патч безопасности Android", patchText,
-            patchAge != null && patchAge <= 365)
+        deviceStatusCard(page, "Патч безопасности",
+            when {
+                patch.isBlank() -> "Неизвестно"
+                patchAge == null -> patch
+                patchAge > 365 -> "$patch · устарел"
+                else -> patch
+            }, patchAge != null && patchAge <= 365)
 
         val rootPaths = listOf(
             "/system/bin/su", "/system/xbin/su", "/sbin/su",
@@ -1132,25 +1115,19 @@ class MainActivity : Activity() {
         val rootHint = foundRootPaths.isNotEmpty() || testKeys
         deviceStatusCard(page, "Целостность системы",
             when {
-                foundRootPaths.isNotEmpty() -> "Есть простые признаки изменения системы. Требуется дополнительная проверка."
-                testKeys -> "Система помечена test-keys; это не является окончательным доказательством Root."
-                else -> "Простые признаки Root не найдены. Это не гарантирует отсутствие Root."
+                foundRootPaths.isNotEmpty() -> "Есть признаки изменений"
+                testKeys -> "Обнаружены test-keys"
+                else -> "Простые признаки Root не найдены"
             }, !rootHint)
 
-        page.addView(space(13))
-        sectionHeading(page, "Действия", "Системные настройки")
-        page.addView(actionButton("Открыть настройки безопасности", false) {
+        page.addView(space(10))
+        page.addView(actionButton("Настройки безопасности", true) {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
-        page.addView(space(8))
-        page.addView(actionButton("Открыть параметры разработчика", false) {
+        page.addView(space(6))
+        page.addView(actionButton("Параметры разработчика", false) {
             openSystemSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
         }, fullWidth())
-        page.addView(space(12))
-        page.addView(messageCard(
-            "РЕКОМЕНДАЦИИ",
-            "Используй блокировку экрана, устанавливай обновления EMUI/Android, держи USB-отладку выключенной без необходимости и не выдавай специальные возможности неизвестным приложениям."
-        ))
     }
 
     private fun deviceStatusCard(page: LinearLayout, title: String, detail: String, okay: Boolean) {
@@ -1198,62 +1175,35 @@ class MainActivity : Activity() {
     }
 
     private fun buildQuarantine(page: LinearLayout) {
-        buildHeader(page, "Файлы и изоляция")
-        page.addView(space(21))
-        page.addView(text("ХРАНИЛИЩЕ", 10f, UI_ACCENT, true))
-        page.addView(space(5))
-        page.addView(text("Карантин", 25f, UI_TEXT, true))
-        page.addView(space(6))
-        page.addView(text(
-            "Копии помещённых файлов хранятся в закрытом каталоге Shield Protect.",
-            12f, UI_MUTED
-        ))
-        page.addView(space(14))
-
+        buildHeader(page, "Карантин")
+        page.addView(space(15))
         val entries = quarantineEntries()
-        val summary = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(17), dp(15), dp(17), dp(15))
-            background = rounded(UI_SURFACE, UI_BORDER, 18)
-        }
-        summary.addView(text("ФАЙЛОВ В КАРАНТИНЕ", 10f, UI_MUTED, true),
-            LinearLayout.LayoutParams(0, -2, 1f))
-        summary.addView(text(entries.size.toString(), 25f, UI_TEXT, true))
+        val summary = card()
+        summary.addView(text("ФАЙЛОВ В КАРАНТИНЕ", 10f, UI_MUTED, true))
+        summary.addView(space(4))
+        summary.addView(text(entries.size.toString(), 30f, UI_TEXT, true))
         page.addView(summary)
-
-        page.addView(space(12))
         if (entries.isEmpty()) {
-            emptyState(page, "▣", "Пока всё чисто",
-                "Когда файл будет помещён в карантин, его копия появится здесь.")
+            emptyState(page, "▣", "Карантин пуст", "Здесь появятся изолированные копии.")
         } else entries.forEach { entry -> page.addView(quarantineCard(entry)) }
-
-        page.addView(space(9))
-        page.addView(messageCard(
-            "ВАЖНО",
-            "Карантин хранит копию во внутренней папке приложения. Он не удаляет исходный файл и не отключает уже установленное приложение."
-        ))
+        page.addView(space(6))
+        page.addView(text("Хранятся копии. Исходные файлы не удаляются.", 10.5f, UI_MUTED))
     }
 
     private fun buildHistory(page: LinearLayout) {
-        buildHeader(page, "Журнал событий")
-        page.addView(space(21))
-        page.addView(text("АКТИВНОСТЬ", 10f, UI_ACCENT, true))
-        page.addView(space(5))
-        page.addView(text("История проверок", 24f, UI_TEXT, true))
-        page.addView(space(6))
-
+        buildHeader(page, "История")
+        page.addView(space(13))
         val entries = historyEntries()
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        toolbar.addView(text("${entries.size} из 50 записей", 12f, UI_MUTED),
+        toolbar.addView(text("${entries.size}/50 событий", 12f, UI_MUTED),
             LinearLayout.LayoutParams(0, -2, 1f))
         toolbar.addView(smallButton("Очистить") {
             AlertDialog.Builder(this)
                 .setTitle("Очистить историю?")
-                .setMessage("Удалятся только записи журнала. Файлы в карантине не затрагиваются.")
+                .setMessage("Удалить записи журнала?")
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Очистить") { _, _ ->
                     preferences.edit().remove(KEY_HISTORY).apply()
@@ -1262,12 +1212,10 @@ class MainActivity : Activity() {
                 .show()
         })
         page.addView(toolbar)
-        page.addView(space(12))
+        page.addView(space(10))
         if (entries.isEmpty()) {
-            emptyState(page, "◷", "Событий пока нет", "История появится после первых проверок.")
+            emptyState(page, "◷", "Пока пусто", "История появится после проверок.")
         } else entries.forEach { page.addView(historyCard(it)) }
-        page.addView(space(8))
-        page.addView(text("История хранится локально и не отправляется на сервер.", 10.5f, UI_MUTED))
     }
 
     private fun startInstalledScan() {
@@ -1794,65 +1742,54 @@ class MainActivity : Activity() {
     }
 
     private fun buildSecureVault(page: LinearLayout) {
-        buildHeader(page, "Зашифрованное личное хранилище")
-        page.addView(space(20))
-        page.addView(text("ЛОКАЛЬНАЯ ЗАЩИТА ФАЙЛОВ", 10f, UI_ACCENT, true))
-        page.addView(space(5))
-        page.addView(text("Только с подтверждением личности", 22f, UI_TEXT, true))
-        page.addView(space(8))
-        page.addView(text(
-            "Добавленные документы шифруются AES-256-GCM. Ключ хранится в Android Keystore и доступен после системной аутентификации. Имена файлов тоже находятся внутри зашифрованных данных.",
-            12f, UI_MUTED
-        ))
-        page.addView(space(12))
-
+        buildHeader(page, "Личное хранилище")
+        page.addView(space(13))
         val ready = canAuthenticateUser()
-        page.addView(messageCard(
-            if (ready) "СИСТЕМНАЯ АУТЕНТИФИКАЦИЯ ДОСТУПНА" else "НУЖНА БЛОКИРОВКА ТЕЛЕФОНА",
-            if (ready) "Для шифрования и расшифровки используется сильная биометрия или PIN, пароль либо графический ключ устройства."
-            else "Настрой PIN, пароль или графический ключ в Android. Без этого закрытое хранилище не будет открывать и сохранять файлы."
-        ))
-        page.addView(actionButton("Добавить файл в защищённое хранилище", true) {
+        val summary = card()
+        summary.addView(text("AES-256-GCM", 18f, UI_TEXT, true))
+        summary.addView(space(3))
+        summary.addView(text("Шифрование · Android Keystore", 11f, UI_MUTED))
+        summary.addView(space(9))
+        summary.addView(statusBadge(if (ready) "ЗАЩИТА ДОСТУПНА" else "НАСТРОЙ БЛОКИРОВКУ", ready))
+        page.addView(summary)
+        page.addView(actionButton("＋  Добавить файл", true) {
             if (ready) chooseVaultImport() else openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
-        page.addView(space(14))
+        page.addView(space(13))
 
         val entries = try {
             secureVault.listEntries()
         } catch (error: Exception) {
-            page.addView(messageCard("Ошибка хранилища", error.message ?: "Не удалось прочитать список файлов."))
+            page.addView(messageCard("Ошибка", error.message ?: "Хранилище недоступно."))
             emptyList()
         }
-        sectionHeading(page, "Защищённые файлы", entries.size.toString())
+        sectionHeading(page, "Файлы", entries.size.toString())
         if (entries.isEmpty()) {
-            emptyState(page, "▤", "Хранилище пока пустое", "Выбери файл, чтобы зашифровать его копию. Исходный файл останется на своём месте.")
+            emptyState(page, "▤", "Хранилище пусто", "Добавь файл для шифрования.")
         } else {
             entries.forEachIndexed { index, entry ->
                 val item = card()
-                item.addView(text("ЛИЧНЫЙ ФАЙЛ " + (index + 1), 9.5f, UI_ACCENT, true))
+                item.addView(text("ФАЙЛ ${index + 1}", 9.5f, UI_ACCENT, true))
                 item.addView(space(4))
-                item.addView(text(
-                    formatBytes(entry.encryptedBytes) + " · " + formatDate(entry.modifiedAt),
-                    11f, UI_TEXT
-                ))
+                item.addView(text("${formatBytes(entry.encryptedBytes)} · ${formatDate(entry.modifiedAt)}", 11f, UI_TEXT))
                 item.addView(space(8))
                 val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                actions.addView(smallButton("Расшифровать и сохранить") {
+                actions.addView(smallButton("Открыть") {
                     exportVaultEntry(entry.id)
                 }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
                 actions.addView(smallButton("Удалить") {
                     authenticateUser(
                         "Удалить личный файл",
-                        "Подтверди личность перед удалением зашифрованной копии",
+                        "Подтверди личность перед удалением",
                         onSuccess = {
                             AlertDialog.Builder(this)
-                                .setTitle("Удалить защищённый файл?")
-                                .setMessage("Зашифрованная копия будет удалена без возможности восстановления. Исходный файл не затрагивается.")
+                                .setTitle("Удалить файл?")
+                                .setMessage("Удалится только зашифрованная копия.")
                                 .setNegativeButton("Отмена", null)
                                 .setPositiveButton("Удалить") { _, _ ->
                                     try {
                                         secureVault.delete(entry.id)
-                                        saveHistory("Защищённое хранилище", "Удаление личного файла", "Удалено", "Удалена только зашифрованная копия.")
+                                        saveHistory("Защищённое хранилище", "Удаление личного файла", "Удалено", "")
                                         showTab(TAB_VAULT)
                                     } catch (error: Exception) {
                                         AlertDialog.Builder(this)
@@ -1865,10 +1802,7 @@ class MainActivity : Activity() {
                         },
                         onError = { message ->
                             saveHistory("Защищённое хранилище", "Удаление личного файла", "Не подтверждено", "")
-                            AlertDialog.Builder(this)
-                                .setMessage("Файл не удалён. " + message)
-                                .setPositiveButton("ОК", null)
-                                .show()
+                            AlertDialog.Builder(this).setMessage(message).setPositiveButton("ОК", null).show()
                         }
                     )
                 }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
@@ -1876,12 +1810,8 @@ class MainActivity : Activity() {
                 page.addView(item)
             }
         }
-
-        page.addView(space(10))
-        page.addView(messageCard(
-            "ВАЖНО ПЕРЕД ИСПОЛЬЗОВАНИЕМ",
-            "Хранилище сохраняет зашифрованные копии внутри приватной области Shield Protect и не включает их в резервное копирование Android. При удалении приложения или потере ключа Keystore восстановить содержимое может быть невозможно. Сначала проверь сохранность оригинала; не удаляй его, пока не убедишься, что копия открывается."
-        ))
+        page.addView(space(7))
+        page.addView(text("Оригиналы не удаляются. Экспортированная копия уже не зашифрована.", 10.5f, UI_MUTED))
     }
 
     private fun chooseVaultImport() {
@@ -2032,57 +1962,20 @@ class MainActivity : Activity() {
     }
 
     private fun buildPrivacyConsole(page: LinearLayout) {
-        buildHeader(page, "Локальная консоль приватности")
-        page.addView(space(20))
-        page.addView(text("МОНИТОРИНГ ПРИВАТНОСТИ", 10f, UI_ACCENT, true))
-        page.addView(space(5))
-        page.addView(text("Консоль защиты", 25f, UI_TEXT, true))
-        page.addView(space(8))
-        page.addView(text(
-            "Локальные предупреждения о личных EXIF-данных в фото, которые ты сам выбираешь для проверки.",
-            12f, UI_MUTED
-        ))
-        page.addView(space(14))
+        buildHeader(page, "Консоль защиты")
+        page.addView(space(13))
 
-        val settings = card()
-        settings.addView(text("Оповещения", 14f, UI_TEXT, true))
-        settings.addView(space(5))
-        settings.addView(text(
-            "Уведомлять, если в выбранном JPEG обнаружены чувствительные EXIF-поля.",
-            11f, UI_MUTED
-        ))
-        settings.addView(space(8))
-        val alertSwitch = Switch(this).apply {
-            text = "Включить push-уведомления"
-            textSize = 12f
-            setTextColor(UI_TEXT)
-            isChecked = preferences.getBoolean(KEY_PRIVACY_ALERTS_ENABLED, true)
-            setOnCheckedChangeListener { _, checked ->
-                preferences.edit().putBoolean(KEY_PRIVACY_ALERTS_ENABLED, checked).apply()
-            }
-        }
-        settings.addView(alertSwitch)
-        settings.addView(space(7))
-        settings.addView(smallButton("Настройки уведомлений") {
-            if (!hasNotificationRuntimePermission()) {
-                requestNotificationAccess(REQUEST_APP_NOTIFICATIONS)
-            } else {
-                openNotificationSettings()
-            }
-        }, fullWidth())
-        page.addView(settings)
-
-        page.addView(space(10))
         val appLockCard = card()
-        appLockCard.addView(text("Блокировка Shield Protect", 14f, UI_TEXT, true))
-        appLockCard.addView(space(5))
-        appLockCard.addView(text(
-            "При сворачивании приложения экран закрывается. Для возврата потребуется системный PIN, пароль, графический ключ или сильная биометрия.",
-            11f, UI_MUTED
-        ))
-        appLockCard.addView(space(8))
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(text("БЛОКИРОВКА ПРИЛОЖЕНИЯ", 10f, UI_ACCENT, true), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(statusBadge(if (appLockEnabled) "ВКЛ" else "ВЫКЛ", appLockEnabled))
+        appLockCard.addView(header)
+        appLockCard.addView(space(7))
         val appLockSwitch = Switch(this).apply {
-            text = "Требовать проверку личности"
+            text = "Запрашивать PIN или биометрию"
             textSize = 12f
             setTextColor(UI_TEXT)
             isChecked = appLockEnabled
@@ -2092,52 +1985,51 @@ class MainActivity : Activity() {
             }
         }
         appLockCard.addView(appLockSwitch)
-        appLockCard.addView(space(5))
-        appLockCard.addView(text(
-            "Защита снимков экрана включена для всего интерфейса Shield Protect.",
-            10.5f, UI_MUTED
-        ))
+        appLockCard.addView(space(6))
+        appLockCard.addView(text("Снимки экрана заблокированы", 10.5f, UI_MUTED))
         page.addView(appLockCard)
 
         page.addView(space(8))
-        addQuickAction(
-            page, "▤", "Защищённое хранилище",
-            "Зашифрованные копии личных документов и файлов"
-        ) { showTab(TAB_VAULT) }
+        val alerts = card()
+        alerts.addView(text("ОПОВЕЩЕНИЯ ПРИВАТНОСТИ", 10f, UI_ACCENT, true))
+        alerts.addView(space(7))
+        val alertSwitch = Switch(this).apply {
+            text = "Предупреждать о метаданных фото"
+            textSize = 12f
+            setTextColor(UI_TEXT)
+            isChecked = preferences.getBoolean(KEY_PRIVACY_ALERTS_ENABLED, true)
+            setOnCheckedChangeListener { _, checked ->
+                preferences.edit().putBoolean(KEY_PRIVACY_ALERTS_ENABLED, checked).apply()
+            }
+        }
+        alerts.addView(alertSwitch)
+        page.addView(alerts)
 
         page.addView(space(8))
-        page.addView(actionButton("Проверить JPEG перед публикацией", true) {
+        addQuickAction(page, "▤", "Личное хранилище", "Зашифрованные файлы") {
+            showTab(TAB_VAULT)
+        }
+        addQuickAction(page, "◉", "Безопасные фото", "Очистка EXIF перед публикацией") {
             chooseSafePhoto()
+        }
+        page.addView(space(10))
+        page.addView(smallButton("Настройки уведомлений") {
+            if (!hasNotificationRuntimePermission()) requestNotificationAccess(REQUEST_APP_NOTIFICATIONS)
+            else openNotificationSettings()
         }, fullWidth())
 
         page.addView(space(13))
-        sectionHeading(page, "События", "Локальный журнал")
-        val events = historyEntries().filter { it.category == "Приватность" }.take(12)
-        val terminal = TextView(this).apply {
-            typeface = Typeface.MONOSPACE
-            textSize = 10.5f
-            setTextColor(0xFF8FE5DB.toInt())
-            setPadding(dp(13), dp(13), dp(13), dp(13))
-            background = rounded(0xFF06131E.toInt(), UI_BORDER, 15)
-            text = if (events.isEmpty()) {
-                "> Консоль готова. Событий пока нет."
-            } else {
-                events.joinToString("\n") { entry ->
-                    "> ${formatDate(entry.time)} | ${entry.outcome}"
-                }
-            }
-        }
-        page.addView(terminal, fullWidth())
-        page.addView(space(10))
-        page.addView(messageCard(
-            "ВАЖНО: ЧТО МОЖЕТ ОБНАРУЖИТЬ КОНСОЛЬ",
-            "Она предупреждает о метаданных в фото, выбранном внутри Shield Protect. Android не сообщает обычному приложению, что другой человек пытается опубликовать твои данные в соцсети или на сайте. Консоль не следит за чужими аккаунтами и не сканирует интернет."
-        ))
-        page.addView(space(8))
-        page.addView(text(
-            "Журнал хранится только на устройстве. Точные координаты и значения метаданных в уведомления не добавляются.",
-            10.5f, UI_MUTED
-        ))
+        sectionHeading(page, "Последние события", "")
+        val events = historyEntries().filter {
+            it.category == "Приватность" ||
+                it.category == "Защита приложения" ||
+                it.category == "Защищённое хранилище"
+        }.take(8)
+        if (events.isEmpty()) {
+            emptyState(page, "◷", "Нет событий", "Здесь появятся события защиты.")
+        } else events.forEach { page.addView(historyCard(it)) }
+        page.addView(space(5))
+        page.addView(text("Локальные проверки фото и файлов. Не мониторит соцсети.", 10f, UI_MUTED))
     }
 
     private fun inspectSelectedFile(uri: Uri) {
