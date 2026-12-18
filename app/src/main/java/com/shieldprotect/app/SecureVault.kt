@@ -57,13 +57,14 @@ class SecureVault(private val appNoBackupDirectory: File) {
     fun createDecryptionCipher(id: String): Cipher {
         val file = entryFile(id)
         require(file.isFile) { "Файл хранилища не найден." }
-        FileInputStream(file).use { input ->
+        DataInputStream(FileInputStream(file)).use { input ->
             val header = ByteArray(magic.size)
-            require(input.read(header) == header.size && header.contentEquals(magic)) {
+            input.readFully(header)
+            require(header.contentEquals(magic)) {
                 "Формат защищённого файла не распознан."
             }
             val iv = ByteArray(12)
-            require(input.read(iv) == iv.size) { "Заголовок защищённого файла повреждён." }
+            input.readFully(iv)
             return Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(Cipher.DECRYPT_MODE, getExistingKey(), GCMParameterSpec(128, iv))
             }
@@ -83,10 +84,6 @@ class SecureVault(private val appNoBackupDirectory: File) {
             .ifBlank { "private-file" }
         val nameBytes = safeName.toByteArray(StandardCharsets.UTF_8)
         require(nameBytes.size in 1..1024) { "Недопустимое имя файла." }
-        require(cipher.opmodeForVault() == Cipher.ENCRYPT_MODE) {
-            "Ключ шифрования не прошёл проверку."
-        }
-
         val id = UUID.randomUUID().toString()
         val destination = entryFile(id)
         var total = 0L
@@ -134,9 +131,6 @@ class SecureVault(private val appNoBackupDirectory: File) {
      * via doFinal(), and only then exposes the recovered document for export.
      */
     fun decryptToCache(id: String, cipher: Cipher, cacheDirectory: File): DecryptedVaultFile {
-        require(cipher.opmodeForVault() == Cipher.DECRYPT_MODE) {
-            "Ключ расшифровки не прошёл проверку."
-        }
         val encrypted = entryFile(id)
         require(encrypted.isFile) { "Файл хранилища не найден." }
 
@@ -146,11 +140,13 @@ class SecureVault(private val appNoBackupDirectory: File) {
         try {
             FileInputStream(encrypted).use { input ->
                 val header = ByteArray(magic.size)
-                require(input.read(header) == header.size && header.contentEquals(magic)) {
+                val data = DataInputStream(input)
+                data.readFully(header)
+                require(header.contentEquals(magic)) {
                     "Формат защищённого файла не распознан."
                 }
                 val iv = ByteArray(12)
-                require(input.read(iv) == iv.size) { "Заголовок защищённого файла повреждён." }
+                data.readFully(iv)
 
                 FileOutputStream(payload).use { output ->
                     val buffer = ByteArray(32 * 1024)
@@ -269,14 +265,6 @@ class SecureVault(private val appNoBackupDirectory: File) {
 
     private fun writeCipherOutput(output: FileOutputStream, bytes: ByteArray?) {
         if (bytes != null && bytes.isNotEmpty()) output.write(bytes)
-    }
-
-    private fun Cipher.opmodeForVault(): Int = try {
-        this.javaClass.getDeclaredField("opmode").apply { isAccessible = true }.getInt(this)
-    } catch (_: Exception) {
-        // The helper is private to this app. A new encrypt/decrypt cipher is
-        // also validated by its IV/GCM parameters in the calling operation.
-        -1
     }
 
     companion object {
