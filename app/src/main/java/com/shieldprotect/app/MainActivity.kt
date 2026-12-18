@@ -199,11 +199,11 @@ class MainActivity : Activity() {
             elevation = dp(8).toFloat()
         }
         val destinations = listOf(
-            TAB_HOME to "⌂\\nГлавная",
-            TAB_SCANNER to "⌕\\nСканер",
-            TAB_INTELLIGENCE to "✧\\nАнализ",
-            TAB_QUARANTINE to "▣\\nФайлы",
-            TAB_MORE to "•••\\nЕщё"
+            TAB_HOME to "⌂\nГлавная",
+            TAB_SCANNER to "⌕\nСканер",
+            TAB_INTELLIGENCE to "✧\nАнализ",
+            TAB_QUARANTINE to "▣\nФайлы",
+            TAB_MORE to "•••\nЕщё"
         )
         val buttons = linkedMapOf<String, TextView>()
         destinations.forEach { (tab, label) ->
@@ -2609,6 +2609,9 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun smallButton(label: String, onClick: () -> Unit): Button =
+        smallButton(label, null, onClick)
+
     private fun smallButton(
         label: String,
         params: LinearLayout.LayoutParams?,
@@ -2626,25 +2629,6 @@ class MainActivity : Activity() {
             elevation = 0f
             background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 13)
             setPadding(dp(10), dp(5), dp(10), dp(5))
-            setOnClickListener { onClick() }
-        }
-        if (params != null) button.layoutParams = params
-        return button
-    }
-
-    private fun smallButton(
-        label: String,
-        params: LinearLayout.LayoutParams?,
-        onClick: () -> Unit
-    ): Button {
-        val button = Button(this).apply {
-            text = label
-            isAllCaps = false
-            textSize = 10.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(UI_ACCENT)
-            minHeight = dp(38)
-            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 12)
             setOnClickListener { onClick() }
         }
         if (params != null) button.layoutParams = params
