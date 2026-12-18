@@ -8,14 +8,9 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.text.InputFilter
-import android.text.InputType
 import android.view.Gravity
 import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -99,6 +94,11 @@ class AppLockAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val activePackage = event?.packageName?.toString() ?: return
         if (isInputMethod(activePackage) || activePackage == "com.android.systemui") return
+
+        // Once shown, keep a single lock window until PIN success or Cancel.
+        // This prevents event bursts from the app/installer/launcher from
+        // repeatedly removing and recreating the overlay.
+        if (overlayView != null) return
 
         // Check system Settings/installer screens before the ordinary app-launch gate.
         // This is a best-effort PIN gate for visible uninstall confirmation screens.
@@ -310,50 +310,56 @@ class AppLockAccessibilityService : AccessibilityService() {
         panel.addView(detail)
         panel.addView(space(18))
 
-        val pinInput = EditText(this).apply {
-            hint = "PIN-код"
-            textSize = 18f
+        val pinValue = StringBuilder()
+        val pinDisplay = TextView(this).apply {
+            text = "○  ○  ○  ○  ○  ○"
+            textSize = 22f
+            typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            filters = arrayOf(InputFilter.LengthFilter(6))
-            imeOptions = EditorInfo.IME_ACTION_DONE
-            maxLines = 1
-            setSingleLine(true)
-            setTextColor(Color.rgb(241, 245, 249))
-            setHintTextColor(Color.rgb(120, 134, 153))
-            setPadding(dp(12), dp(13), dp(12), dp(13))
+            setTextColor(Color.rgb(118, 231, 201))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
             background = rounded(Color.rgb(12, 19, 30), Color.rgb(57, 74, 94), 13)
         }
-        panel.addView(pinInput, LinearLayout.LayoutParams(
+        panel.addView(pinDisplay, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
         ))
-        panel.addView(space(6))
+        panel.addView(space(7))
 
         val errorText = TextView(this).apply {
             text = ""
             textSize = 11f
+            minHeight = dp(18)
             setTextColor(Color.rgb(255, 158, 142))
             gravity = Gravity.CENTER
         }
         panel.addView(errorText)
-        panel.addView(space(10))
+        panel.addView(space(6))
 
         val unlockButton = Button(this).apply {
             text = "Разблокировать"
             isAllCaps = false
+            isEnabled = false
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.rgb(9, 25, 28))
             background = rounded(Color.rgb(118, 231, 201), Color.rgb(118, 231, 201), 14)
         }
-        panel.addView(unlockButton, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(49)
-        ))
 
-        unlockButton.setOnClickListener {
-            if (verifying) return@setOnClickListener
-            val candidate = pinInput.text.toString().toCharArray()
-            pinInput.text?.clear()
+        fun renderPin() {
+            pinDisplay.text = buildString {
+                for (index in 0 until 6) {
+                    append(if (index < pinValue.length) "●" else "○")
+                    if (index < 5) append("  ")
+                }
+            }
+            unlockButton.isEnabled = pinValue.length == 6 && !verifying
+        }
+
+        fun submitPin() {
+            if (verifying || pinValue.length != 6) return
+            val candidate = pinValue.toString().toCharArray()
+            pinValue.setLength(0)
+            renderPin()
             errorText.text = ""
             verifying = true
             unlockButton.isEnabled = false
@@ -363,8 +369,9 @@ class AppLockAccessibilityService : AccessibilityService() {
                 val accepted = AppLaunchLockPin.verify(candidate)
                 root.post {
                     verifying = false
-                    if (overlayView == null || targetPackage != packageToUnlock) return@post
-                    unlockButton.isEnabled = true
+                    if (overlayView == null || targetPackage != packageToUnlock ||
+                        activeUninstallTarget != uninstallTarget
+                    ) return@post
                     unlockButton.text = "Разблокировать"
                     if (accepted) {
                         if (uninstallTarget == null) {
@@ -379,23 +386,95 @@ class AppLockAccessibilityService : AccessibilityService() {
                         targetPackage = packageToUnlock
                         removeLockOverlay()
                     } else {
-                        errorText.text = "Неверный PIN"
-                        pinInput.requestFocus()
+                        errorText.text = "Неверный PIN. Попробуй ещё раз."
+                        renderPin()
                     }
                 }
             }
         }
 
-        // Keep the PIN card anchored above the keyboard. Center + ADJUST_RESIZE
-        // caused it to jump vertically whenever the IME animated in or out.
+        fun makeKey(label: String, action: () -> Unit): Button =
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = if (label == "Очистить") 10f else 19f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.rgb(241, 245, 249))
+                background = rounded(Color.rgb(29, 42, 58), Color.rgb(57, 74, 94), 12)
+                setPadding(dp(3), dp(2), dp(3), dp(2))
+                minimumHeight = dp(40)
+                setOnClickListener { action() }
+            }
+
+        fun addKeyRow(labels: List<String>) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            labels.forEachIndexed { index, label ->
+                val key = makeKey(label) {
+                    when (label) {
+                        "⌫" -> if (pinValue.isNotEmpty()) pinValue.deleteCharAt(pinValue.length - 1)
+                        "Очистить" -> pinValue.setLength(0)
+                        else -> if (pinValue.length < 6 && label.length == 1 && label[0].isDigit()) {
+                            pinValue.append(label)
+                        }
+                    }
+                    errorText.text = ""
+                    renderPin()
+                }
+                row.addView(key, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                    if (index > 0) leftMargin = dp(5)
+                    if (index < labels.lastIndex) rightMargin = dp(5)
+                })
+            }
+            panel.addView(row)
+            panel.addView(space(5))
+        }
+
+        addKeyRow(listOf("1", "2", "3"))
+        addKeyRow(listOf("4", "5", "6"))
+        addKeyRow(listOf("7", "8", "9"))
+        addKeyRow(listOf("⌫", "0", "Очистить"))
+
+        panel.addView(unlockButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(47)
+        ).apply { topMargin = dp(3) })
+
+        val cancelButton = Button(this).apply {
+            text = "Отмена"
+            isAllCaps = false
+            textSize = 12f
+            setTextColor(Color.rgb(153, 166, 184))
+            background = rounded(Color.rgb(20, 29, 43), Color.rgb(57, 74, 94), 12)
+        }
+        panel.addView(cancelButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(38)
+        ).apply { topMargin = dp(6) })
+
+        unlockButton.setOnClickListener { submitPin() }
+        cancelButton.setOnClickListener {
+            if (uninstallTarget == null) {
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            } else {
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+            targetPackage = null
+            activeUninstallTarget = null
+            uninstallAuthorizedTarget = null
+            prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
+            removeLockOverlay()
+        }
+
+        // A built-in keypad avoids the soft keyboard entirely, so this
+        // centered card stays at a fixed position while the user enters the PIN.
         root.addView(panel, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            Gravity.CENTER
         ).apply {
             leftMargin = dp(22)
             rightMargin = dp(22)
-            topMargin = dp(48)
         })
 
         val params = WindowManager.LayoutParams(
@@ -407,17 +486,13 @@ class AppLockAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
 
         try {
             (getSystemService(WINDOW_SERVICE) as WindowManager).addView(root, params)
             overlayView = root
-            pinInput.requestFocus()
-            root.post {
-                val inputManager = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-                inputManager.showSoftInput(pinInput, InputMethodManager.SHOW_IMPLICIT)
-            }
         } catch (_: Exception) {
             overlayView = null
             targetPackage = null
