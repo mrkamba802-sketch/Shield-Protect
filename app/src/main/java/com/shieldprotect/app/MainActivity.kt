@@ -312,7 +312,7 @@ class MainActivity : Activity() {
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
 
         val version = TextView(this).apply {
-            text = "v1.9"
+            text = "v1.10"
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_ACCENT)
@@ -1174,7 +1174,7 @@ class MainActivity : Activity() {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
         page.addView(space(14))
-        page.addView(text("Shield Protect 1.9 · Локальная обработка", 10.5f, UI_MUTED))
+        page.addView(text("Shield Protect 1.10 · Локальная обработка", 10.5f, UI_MUTED))
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
