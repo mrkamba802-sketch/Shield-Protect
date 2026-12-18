@@ -95,6 +95,25 @@ class AppLockAccessibilityService : AccessibilityService() {
         uninstallAuthorizedTarget = null
         uninstallConfirmationVisible = false
         removeLockOverlay()
+        inspectCurrentUninstallScreen()
+    }
+
+    private fun inspectCurrentUninstallScreen() {
+        val root = rootInActiveWindow ?: return
+        val activePackage = root.packageName?.toString() ?: return
+        if (!isUninstallHost(activePackage)) return
+
+        val visibleText = StringBuilder()
+        appendNodeText(root, visibleText)
+        val protectedTarget = findProtectedUninstallTarget(visibleText.toString())
+            ?: return
+
+        val (targetName, targetLabel) = protectedTarget
+        activeUninstallTarget = targetName
+        uninstallAuthorizedTarget = null
+        uninstallConfirmationVisible = isUninstallConfirmationVisible()
+        targetPackage = activePackage
+        showLockOverlay(activePackage, targetLabel, targetName)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -122,7 +141,7 @@ class AppLockAccessibilityService : AccessibilityService() {
             }
             if (confirmationVisible) uninstallConfirmationVisible = true
 
-            val protectedTarget = findProtectedUninstallTarget(uninstallEventText)
+            val protectedTarget = findProtectedUninstallTarget(uninstallEventText, event.eventType)
             if (protectedTarget != null) {
                 val (targetName, targetLabel) = protectedTarget
                 if (activeUninstallTarget != targetName) {
@@ -267,7 +286,10 @@ class AppLockAccessibilityService : AccessibilityService() {
         return output.toString()
     }
 
-    private fun findProtectedUninstallTarget(eventText: String = ""): Pair<String, String>? {
+    private fun findProtectedUninstallTarget(
+        eventText: String = "",
+        eventType: Int = -1
+    ): Pair<String, String>? {
         val visibleText = StringBuilder(eventText)
         rootInActiveWindow?.let { appendNodeText(it, visibleText) }
         val screenText = visibleText.toString().lowercase(Locale.ROOT)
@@ -281,7 +303,34 @@ class AppLockAccessibilityService : AccessibilityService() {
             "remove app",
             "delete app"
         ).any { screenText.contains(it) }
-        if (!uninstallActionVisible) return null
+
+        // Ask for Shield Protect's PIN as soon as the protected app's own
+        // application-details page is opened, not only after Uninstall is tapped.
+        // This moves the PIN gate in front of the fast second click.
+        val appDetailsHeaderVisible = listOf(
+            "информация о приложении",
+            "сведения о приложении",
+            "о приложении",
+            "app info",
+            "app details",
+            "application info"
+        ).any { screenText.contains(it) }
+        val appDetailsMarkers = listOf(
+            "принудительно остановить",
+            "force stop",
+            "хранилище",
+            "storage",
+            "разрешения",
+            "permissions",
+            "уведомления",
+            "notifications",
+            "очистить данные",
+            "clear data",
+            "использование данных",
+            "data usage"
+        )
+        val appDetailsContext = appDetailsHeaderVisible ||
+            appDetailsMarkers.count { screenText.contains(it) } >= 2
 
         val protectedPackages = prefs.getStringSet(
             AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
@@ -290,14 +339,21 @@ class AppLockAccessibilityService : AccessibilityService() {
         // Shield Protect itself is always included in the protected removal list.
         protectedPackages.add(packageName)
 
-        return protectedPackages.asSequence()
-            .mapNotNull { protectedPackage ->
-                val label = applicationLabel(protectedPackage)
-                if (label.isNullOrBlank()) null else protectedPackage to label
-            }
-            .firstOrNull { (_, label) ->
-                screenText.contains(label.lowercase(Locale.ROOT))
-            }
+        val eventTextLower = eventText.lowercase(Locale.ROOT)
+        val candidates = protectedPackages.mapNotNull { protectedPackage ->
+            val label = applicationLabel(protectedPackage)
+            if (label.isNullOrBlank()) null else protectedPackage to label
+        }.sortedByDescending { it.second.length }
+
+        return candidates.firstOrNull { (_, label) ->
+            val normalizedLabel = label.lowercase(Locale.ROOT)
+            val labelVisibleOnScreen = screenText.contains(normalizedLabel)
+            val clickedProtectedAppRow = eventType == AccessibilityEvent.TYPE_VIEW_CLICKED &&
+                eventTextLower.contains(normalizedLabel)
+
+            clickedProtectedAppRow ||
+                (labelVisibleOnScreen && (uninstallActionVisible || appDetailsContext))
+        }
     }
 
     private fun appendNodeText(
