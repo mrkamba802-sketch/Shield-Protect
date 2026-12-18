@@ -248,11 +248,10 @@ class MainActivity : Activity() {
         }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(17), dp(18), dp(30))
+            setPadding(dp(19), dp(15), dp(19), dp(25))
         }
         scroll.addView(page)
         contentHost.addView(scroll)
-
         when (tab) {
             TAB_HOME -> buildHome(page)
             TAB_SCANNER -> buildScanner(page)
@@ -470,13 +469,21 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(text(number, 11f, UI_ACCENT, true))
+        val numberBadge = TextView(this).apply {
+            text = number
+            gravity = Gravity.CENTER
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(UI_ACCENT)
+            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 10)
+        }
+        header.addView(numberBadge, LinearLayout.LayoutParams(dp(31), dp(29)))
         header.addView(spaceHorizontal(9))
         header.addView(text(title, 15f, UI_TEXT, true))
         panel.addView(header)
-        panel.addView(space(7))
-        panel.addView(text(description, 11.5f, UI_MUTED))
-        panel.addView(space(11))
+        panel.addView(space(6))
+        panel.addView(text(description, 11f, UI_MUTED))
+        panel.addView(space(10))
         panel.addView(actionButton(action, primary, onClick), fullWidth())
         page.addView(panel)
     }
@@ -485,21 +492,23 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(22), dp(25), dp(22), dp(25))
-            background = rounded(UI_SURFACE, UI_BORDER, 20)
+            setPadding(dp(20), dp(23), dp(20), dp(23))
+            background = rounded(UI_SURFACE, UI_BORDER, 21)
         }
         val icon = TextView(this).apply {
             text = glyph
             gravity = Gravity.CENTER
-            textSize = 30f
+            textSize = 28f
             setTextColor(UI_ACCENT)
-            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 24)
+            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 21)
         }
-        box.addView(icon, LinearLayout.LayoutParams(dp(62), dp(62)))
-        box.addView(space(12))
+        box.addView(icon, LinearLayout.LayoutParams(dp(56), dp(56)))
+        box.addView(space(11))
         box.addView(text(title, 15f, UI_TEXT, true))
-        box.addView(space(5))
-        box.addView(text(description, 11f, UI_MUTED).apply { gravity = Gravity.CENTER })
+        box.addView(space(4))
+        box.addView(text(description, 11f, UI_MUTED).apply {
+            gravity = Gravity.CENTER
+        })
         page.addView(box)
     }
 
@@ -943,15 +952,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        row.addView(
-            text(title, 17f, UI_TEXT, true),
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
-        if (subtitle.isNotBlank()) {
-            row.addView(text(subtitle, 10.5f, UI_MUTED))
-        }
+        row.addView(text(title, 17f, UI_TEXT, true), LinearLayout.LayoutParams(0, -2, 1f))
+        if (subtitle.isNotBlank()) row.addView(text(subtitle, 10.5f, UI_MUTED))
         page.addView(row)
-        page.addView(space(9))
+        page.addView(space(8))
     }
 
     private fun addQuickAction(
@@ -964,8 +968,9 @@ class MainActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(13), dp(12), dp(12), dp(12))
-            background = rounded(UI_SURFACE, UI_BORDER, 17)
+            setPadding(dp(13), dp(11), dp(12), dp(11))
+            background = rounded(UI_SURFACE, UI_BORDER, 19)
+            elevation = dp(2).toFloat()
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
@@ -973,29 +978,25 @@ class MainActivity : Activity() {
         val icon = TextView(this).apply {
             text = glyph
             gravity = Gravity.CENTER
-            textSize = 21f
+            textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_ACCENT)
-            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 13)
+            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 14)
         }
-        row.addView(icon, LinearLayout.LayoutParams(dp(43), dp(43)))
-
+        row.addView(icon, LinearLayout.LayoutParams(dp(42), dp(42)))
         val labels = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, dp(6), 0)
         }
-        labels.addView(text(title, 13f, UI_TEXT, true))
-        labels.addView(space(3))
+        labels.addView(text(title, 13.5f, UI_TEXT, true))
+        labels.addView(space(2))
         labels.addView(text(description, 10.5f, UI_MUTED))
         row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(text("›", 22f, UI_MUTED, true))
-
         page.addView(row, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply {
-            bottomMargin = dp(8)
-        })
+        ).apply { bottomMargin = dp(7) })
     }
 
     private fun appFindingCard(finding: AppFinding): LinearLayout {
@@ -2561,11 +2562,11 @@ class MainActivity : Activity() {
 
     private fun statCard(label: String, value: String, footer: String): Pair<LinearLayout, TextView> {
         val box = card()
-        box.addView(text(label, 9.5f, UI_MUTED, true))
+        box.addView(text(label, 9f, UI_MUTED, true))
         box.addView(space(5))
-        val number = text(value, 25f, UI_TEXT, true)
+        val number = text(value, 28f, UI_TEXT, true)
         box.addView(number)
-        box.addView(space(3))
+        box.addView(space(2))
         box.addView(text(footer, 10f, UI_MUTED))
         return Pair(box, number)
     }
@@ -2590,23 +2591,46 @@ class MainActivity : Activity() {
         return Button(this).apply {
             text = label
             isAllCaps = false
-            textSize = 12f
+            textSize = 12.5f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if (primary) Color.WHITE else UI_TEXT)
-            minHeight = dp(49)
+            setTextColor(if (primary) Color.rgb(5, 24, 26) else UI_TEXT)
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            stateListAnimator = null
+            elevation = if (primary) dp(2).toFloat() else 0f
             background = rounded(
                 if (primary) UI_ACCENT_DEEP else UI_BUTTON,
                 if (primary) UI_ACCENT_STROKE else UI_BORDER,
-                14
+                15
             )
-            setPadding(dp(12), dp(7), dp(12), dp(7))
+            setPadding(dp(14), dp(7), dp(14), dp(7))
             isEnabled = !isBusy
             setOnClickListener { onClick() }
         }
     }
 
-    private fun smallButton(label: String, onClick: () -> Unit): Button =
-        smallButton(label, null, onClick)
+    private fun smallButton(
+        label: String,
+        params: LinearLayout.LayoutParams?,
+        onClick: () -> Unit
+    ): Button {
+        val button = Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(UI_ACCENT)
+            minHeight = dp(42)
+            minimumHeight = dp(42)
+            stateListAnimator = null
+            elevation = 0f
+            background = rounded(UI_ACCENT_CONTAINER, UI_ACCENT_STROKE, 13)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setOnClickListener { onClick() }
+        }
+        if (params != null) button.layoutParams = params
+        return button
+    }
 
     private fun smallButton(
         label: String,
@@ -2627,19 +2651,34 @@ class MainActivity : Activity() {
         return button
     }
 
+    private fun statusBadge(label: String, positive: Boolean): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 9f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(if (positive) UI_ACCENT else UI_WARNING)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            background = rounded(
+                if (positive) UI_ACCENT_CONTAINER else UI_WARNING_CONTAINER,
+                if (positive) UI_ACCENT_STROKE else UI_WARNING_STROKE,
+                20
+            )
+        }
+
     private fun messageCard(title: String, body: String): LinearLayout {
         val box = card()
-        box.addView(text(title, 13f, UI_TEXT, true))
-        box.addView(space(6))
-        box.addView(text(body, 11.5f, UI_MUTED))
+        box.addView(text(title, 10f, UI_ACCENT, true))
+        box.addView(space(5))
+        box.addView(text(body, 11.5f, UI_TEXT))
         return box
     }
 
     private fun card(): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(15), dp(14), dp(15), dp(14))
-            background = rounded(UI_SURFACE, UI_BORDER, 18)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = rounded(UI_SURFACE, UI_BORDER, 21)
+            elevation = dp(2).toFloat()
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -2651,7 +2690,9 @@ class MainActivity : Activity() {
             text = value
             textSize = size
             setTextColor(color)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
+            includeFontPadding = false
+            if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            else typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             setLineSpacing(dp(2).toFloat(), 1f)
         }
 
@@ -2731,18 +2772,21 @@ class MainActivity : Activity() {
         val details: String
     )
 
-    private val UI_BACKGROUND = Color.rgb(7, 18, 32)
-    private val UI_NAV = Color.rgb(9, 25, 43)
-    private val UI_SURFACE = Color.rgb(13, 31, 51)
-    private val UI_NAV_SELECTED = Color.rgb(21, 58, 88)
-    private val UI_BUTTON = Color.rgb(19, 47, 72)
-    private val UI_ACCENT_CONTAINER = Color.rgb(17, 58, 84)
-    private val UI_ACCENT_DEEP = Color.rgb(10, 106, 157)
-    private val UI_ACCENT_STROKE = Color.rgb(46, 135, 183)
-    private val UI_BORDER = Color.rgb(30, 58, 82)
-    private val UI_ACCENT = Color.rgb(87, 199, 236)
-    private val UI_TEXT = Color.rgb(239, 246, 252)
-    private val UI_MUTED = Color.rgb(154, 177, 198)
+    private val UI_BACKGROUND = Color.rgb(9, 13, 21)
+    private val UI_NAV = Color.rgb(16, 23, 34)
+    private val UI_SURFACE = Color.rgb(20, 29, 43)
+    private val UI_NAV_SELECTED = Color.rgb(24, 58, 59)
+    private val UI_BUTTON = Color.rgb(27, 39, 55)
+    private val UI_ACCENT_CONTAINER = Color.rgb(20, 58, 57)
+    private val UI_ACCENT_DEEP = Color.rgb(111, 224, 194)
+    private val UI_ACCENT_STROKE = Color.rgb(57, 135, 119)
+    private val UI_BORDER = Color.rgb(39, 51, 68)
+    private val UI_ACCENT = Color.rgb(118, 231, 201)
+    private val UI_TEXT = Color.rgb(241, 245, 249)
+    private val UI_MUTED = Color.rgb(153, 166, 184)
+    private val UI_WARNING = Color.rgb(255, 188, 121)
+    private val UI_WARNING_CONTAINER = Color.rgb(63, 43, 30)
+    private val UI_WARNING_STROKE = Color.rgb(129, 82, 45)
 
     companion object {
         private const val TAB_HOME = "home"
