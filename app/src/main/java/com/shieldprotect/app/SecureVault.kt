@@ -31,9 +31,9 @@ data class DecryptedVaultFile(
  * Private, no-backup vault.
  *
  * Files are encrypted with AES-256-GCM. The AES key is generated in Android
- * Keystore and requires per-operation user authentication (strong biometric
- * or device credential). The caller must pass the Cipher returned by a
- * successful system BiometricPrompt CryptoObject callback.
+ * Keystore and is usable only during a short authorization window after the
+ * user authenticates with a strong biometric or device credential. The caller
+ * must initialize each Cipher immediately after the system prompt succeeds.
  */
 class SecureVault(private val appNoBackupDirectory: File) {
 
@@ -99,14 +99,12 @@ class SecureVault(private val appNoBackupDirectory: File) {
                 require(iv.size == 12) { "Неподдерживаемый вектор шифрования." }
                 raw.write(iv)
 
-                DataOutputStream(raw).apply {
-                    // Name is encrypted together with the file content.
-                    val nameHeader = ByteBuffer.allocate(4 + nameBytes.size)
-                        .putInt(nameBytes.size)
-                        .put(nameBytes)
-                        .array()
-                    writeCipherOutput(raw, cipher.update(nameHeader))
-                }
+                // Name is encrypted together with the file content.
+                val nameHeader = ByteBuffer.allocate(4 + nameBytes.size)
+                    .putInt(nameBytes.size)
+                    .put(nameBytes)
+                    .array()
+                writeCipherOutput(raw, cipher.update(nameHeader))
 
                 input.use { source ->
                     val buffer = ByteArray(32 * 1024)
