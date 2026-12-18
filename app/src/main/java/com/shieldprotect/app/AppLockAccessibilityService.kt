@@ -81,7 +81,10 @@ class AppLockAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
             AccessibilityEvent.TYPE_VIEW_CLICKED
         config.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-        config.notificationTimeout = 80
+        // Do not batch click events: a short batching window can let a fast
+        // uninstall confirmation tap pass before the protection overlay appears.
+        config.notificationTimeout = 0
+        config.flags = config.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         config.packageNames = null
         serviceInfo = config
 
@@ -100,8 +103,11 @@ class AppLockAccessibilityService : AccessibilityService() {
         // The permission controller can host Android's package-removal dialog.
         // Do not discard it as a transient system window before checking uninstall.
         if (isTransientPackage(activePackage) && !uninstallHost) return
-        if (overlayView != null) return
+        // Keep inspecting installer/settings events while the PIN overlay is up.
+        // Some OEMs emit the confirmation click and window update in quick succession.
+        if (overlayView != null && !uninstallHost) return
 
+        val uninstallEventText = collectAccessibilityEventText(event)
         val isWindowTransition = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
 
         if (uninstallHost) {
@@ -116,7 +122,7 @@ class AppLockAccessibilityService : AccessibilityService() {
             }
             if (confirmationVisible) uninstallConfirmationVisible = true
 
-            val protectedTarget = findProtectedUninstallTarget()
+            val protectedTarget = findProtectedUninstallTarget(uninstallEventText)
             if (protectedTarget != null) {
                 val (targetName, targetLabel) = protectedTarget
                 if (activeUninstallTarget != targetName) {
@@ -240,10 +246,30 @@ class AppLockAccessibilityService : AccessibilityService() {
             "com.huawei.appmarket"
         )
 
-    private fun findProtectedUninstallTarget(): Pair<String, String>? {
-        val root = rootInActiveWindow ?: return null
-        val visibleText = StringBuilder()
-        appendNodeText(root, visibleText)
+    private fun collectAccessibilityEventText(event: AccessibilityEvent): String {
+        val output = StringBuilder()
+        event.text.forEach { output.append(' ').append(it) }
+        event.contentDescription?.toString()?.let { output.append(' ').append(it) }
+
+        // A click event can arrive before the active-window tree has refreshed.
+        // Include the clicked node and its parent so the button label is not lost.
+        try {
+            val source = event.source
+            if (source != null) {
+                source.viewIdResourceName?.let { output.append(' ').append(it) }
+                appendNodeText(source, output)
+                val parent = source.parent
+                if (parent != null) appendNodeText(parent, output)
+            }
+        } catch (_: Exception) {
+            // The source node may disappear while Android changes windows.
+        }
+        return output.toString()
+    }
+
+    private fun findProtectedUninstallTarget(eventText: String = ""): Pair<String, String>? {
+        val visibleText = StringBuilder(eventText)
+        rootInActiveWindow?.let { appendNodeText(it, visibleText) }
         val screenText = visibleText.toString().lowercase(Locale.ROOT)
         if (screenText.isBlank()) return null
 
