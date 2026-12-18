@@ -311,7 +311,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.10"
+            text = "1.11"
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
@@ -896,7 +896,7 @@ class MainActivity : Activity() {
         modelCard.addView(row)
         modelCard.addView(space(8))
         modelCard.addView(text(
-            if (modelReady) "${model!!.featureCount} признаков · ${model.trainingSamples} примеров"
+            if (modelReady) "${model!!.featureCount} признаков · ${model!!.trainingSamples} примеров"
             else "Модель не загружена",
             13f, UI_TEXT, true
         ))
@@ -939,7 +939,7 @@ class MainActivity : Activity() {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
         page.addView(space(8))
-        page.addView(text("Shield Protect 1.10", 10f, UI_MUTED))
+        page.addView(text("Shield Protect 1.11", 10f, UI_MUTED))
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
@@ -996,7 +996,7 @@ class MainActivity : Activity() {
 
     private fun appFindingCard(finding: AppFinding): LinearLayout {
         val box = card()
-        val positive = finding.score < 8
+        val positive = finding.score < 4
         box.addView(statusBadge(
             when {
                 finding.score >= 8 -> "ВЫСОКИЙ РИСК-СИГНАЛ"
