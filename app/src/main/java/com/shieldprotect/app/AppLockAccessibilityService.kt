@@ -15,6 +15,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.provider.Settings
+import android.os.Handler
+import android.os.Looper
 import java.security.MessageDigest
 import java.util.Locale
 import javax.crypto.SecretKeyFactory
@@ -68,6 +70,10 @@ class AppLockAccessibilityService : AccessibilityService() {
     private var activeUninstallTarget: String? = null
     private var uninstallAuthorizedTarget: String? = null
     private var verifying = false
+    private val sessionHandler = Handler(Looper.getMainLooper())
+    private var lastForegroundPackage: String? = null
+    private var pendingAppUnlockReset: Runnable? = null
+    private var pendingUninstallReset: Runnable? = null
 
     private val prefs by lazy {
         getSharedPreferences(AppLaunchLockPrefs.PREFS_NAME, Context.MODE_PRIVATE)
@@ -84,10 +90,13 @@ class AppLockAccessibilityService : AccessibilityService() {
         serviceInfo = config
 
         // Never keep a previous session unlocked after the service reconnects.
+        cancelPendingAppUnlockReset()
+        cancelPendingUninstallReset()
         prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
         targetPackage = null
         activeUninstallTarget = null
         uninstallAuthorizedTarget = null
+        lastForegroundPackage = null
         removeLockOverlay()
     }
 
@@ -95,49 +104,37 @@ class AppLockAccessibilityService : AccessibilityService() {
         val activePackage = event?.packageName?.toString() ?: return
         if (isInputMethod(activePackage) || activePackage == "com.android.systemui") return
 
-        // Once shown, keep a single lock window until PIN success or Cancel.
-        // This prevents event bursts from the app/installer/launcher from
-        // repeatedly removing and recreating the overlay.
+        // The lock overlay is modal: do not react to accessibility events generated
+        // while the user is entering the PIN.
         if (overlayView != null) return
 
-        // Check system Settings/installer screens before the ordinary app-launch gate.
-        // This is a best-effort PIN gate for visible uninstall confirmation screens.
+        // Track uninstall sessions independently from app-launch sessions.
+        // Settings/installer windows can change their visible labels several times
+        // during one removal flow; a successful PIN must survive those changes.
         if (isUninstallHost(activePackage)) {
+            cancelPendingUninstallReset()
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                lastForegroundPackage = activePackage
+            }
+
             val protectedTarget = findProtectedUninstallTarget()
             if (protectedTarget != null) {
                 val (targetName, targetLabel) = protectedTarget
-                if (uninstallAuthorizedTarget == targetName && overlayView == null) {
+                if (activeUninstallTarget != targetName) {
                     activeUninstallTarget = targetName
-                    targetPackage = activePackage
-                    return
+                    uninstallAuthorizedTarget = null
                 }
-                if (activeUninstallTarget != targetName ||
-                    overlayView == null ||
-                    targetPackage != activePackage
-                ) {
-                    activeUninstallTarget = targetName
-                    showLockOverlay(activePackage, targetLabel, targetName)
-                }
+                targetPackage = activePackage
+                if (uninstallAuthorizedTarget == targetName) return
+                showLockOverlay(activePackage, targetLabel, targetName)
                 return
             }
 
-            // A temporarily unavailable accessibility tree must not uncover the
-            // uninstall screen while the PIN overlay is already visible.
-            if (activeUninstallTarget != null && overlayView != null &&
-                targetPackage == activePackage
-            ) return
-
-            if (activeUninstallTarget != null) {
-                activeUninstallTarget = null
-                uninstallAuthorizedTarget = null
-                if (targetPackage == activePackage) {
-                    targetPackage = null
-                    removeLockOverlay()
-                }
-            }
-        } else if (activeUninstallTarget != null) {
-            activeUninstallTarget = null
-            uninstallAuthorizedTarget = null
+            // Do not revoke authorization just because the installer temporarily
+            // stops exposing the app name or the word "uninstall" in its UI tree.
+            if (activeUninstallTarget != null) return
+        } else if (activeUninstallTarget != null && !isTransientPackage(activePackage)) {
+            scheduleUninstallReset(activeUninstallTarget!!)
         }
 
         val selected = prefs.getStringSet(
@@ -145,22 +142,97 @@ class AppLockAccessibilityService : AccessibilityService() {
             emptySet()
         )?.toSet() ?: emptySet()
 
-        if (activePackage !in selected) {
-            targetPackage = null
-            prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
-            removeLockOverlay()
-            return
-        }
-
         val unlocked = prefs.getString(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE, null)
-        if (unlocked == activePackage) {
+
+        // Only window-state changes represent a real foreground-app transition.
+        // Content-change events from menus/dialogs within the same app must not
+        // end the authorized session.
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        lastForegroundPackage = activePackage
+
+        if (activePackage in selected) {
+            cancelPendingAppUnlockReset()
+            if (unlocked == activePackage) {
+                targetPackage = activePackage
+                return
+            }
+
+            // A different protected app became foreground; the previous app's
+            // session is over, so require a fresh PIN for this app.
+            if (unlocked != null && unlocked != activePackage) {
+                prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
+            }
             targetPackage = activePackage
+            showLockOverlay(activePackage)
             return
         }
 
-        if (targetPackage != activePackage || overlayView == null) {
-            showLockOverlay(activePackage)
+        // Leave a small transition window for launcher/app-switch animations.
+        // If the protected app becomes foreground again before it expires, keep
+        // the same authorization. Otherwise this is a genuine app exit.
+        if (unlocked != null && activePackage != unlocked &&
+            !isTransientPackage(activePackage)
+        ) {
+            scheduleAppUnlockReset(unlocked)
         }
+    }
+
+    private fun isTransientPackage(activePackage: String): Boolean {
+        if (isInputMethod(activePackage)) return true
+        return activePackage in setOf(
+            "com.android.systemui",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+            "com.android.providers.settings",
+            "com.android.shell"
+        )
+    }
+
+    private fun scheduleAppUnlockReset(unlockedPackage: String) {
+        if (pendingAppUnlockReset != null) return
+        val reset = Runnable {
+            val currentUnlocked = prefs.getString(
+                AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE,
+                null
+            )
+            if (currentUnlocked == unlockedPackage &&
+                lastForegroundPackage != unlockedPackage
+            ) {
+                prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
+                if (targetPackage == unlockedPackage) targetPackage = null
+            }
+            pendingAppUnlockReset = null
+        }
+        pendingAppUnlockReset = reset
+        sessionHandler.postDelayed(reset, 650L)
+    }
+
+    private fun cancelPendingAppUnlockReset() {
+        pendingAppUnlockReset?.let(sessionHandler::removeCallbacks)
+        pendingAppUnlockReset = null
+    }
+
+    private fun scheduleUninstallReset(uninstallTarget: String) {
+        if (pendingUninstallReset != null) return
+        val reset = Runnable {
+            if (activeUninstallTarget == uninstallTarget &&
+                lastForegroundPackage?.let { !isUninstallHost(it) && !isTransientPackage(it) } == true
+            ) {
+                activeUninstallTarget = null
+                uninstallAuthorizedTarget = null
+                if (targetPackage != null && isUninstallHost(targetPackage!!)) {
+                    targetPackage = null
+                }
+            }
+            pendingUninstallReset = null
+        }
+        pendingUninstallReset = reset
+        sessionHandler.postDelayed(reset, 650L)
+    }
+
+    private fun cancelPendingUninstallReset() {
+        pendingUninstallReset?.let(sessionHandler::removeCallbacks)
+        pendingUninstallReset = null
     }
 
     private fun isUninstallHost(activePackage: String): Boolean =
@@ -230,10 +302,14 @@ class AppLockAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        cancelPendingAppUnlockReset()
+        cancelPendingUninstallReset()
         removeLockOverlay()
     }
 
     override fun onDestroy() {
+        cancelPendingAppUnlockReset()
+        cancelPendingUninstallReset()
         removeLockOverlay()
         super.onDestroy()
     }
