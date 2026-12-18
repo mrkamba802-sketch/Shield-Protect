@@ -110,6 +110,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        SecureVault.cleanupTemporaryFiles(cacheDir)
         appLockEnabled = preferences.getBoolean(KEY_APP_LOCK_ENABLED, false)
         appLocked = appLockEnabled
         // Sensitive screens must not appear in screenshots or recents previews.
@@ -147,6 +148,17 @@ class MainActivity : Activity() {
                 showTab(currentTab)
             }
         }
+    }
+
+    override fun onPause() {
+        if (this::preferences.isInitialized &&
+            appLockEnabled &&
+            !externalPickerActive &&
+            !authenticationInProgress
+        ) {
+            appLocked = true
+        }
+        super.onPause()
     }
 
     override fun onStop() {
@@ -1977,6 +1989,7 @@ class MainActivity : Activity() {
                     showTab(currentTab)
                 },
                 onError = { message ->
+                    saveHistory("Защита приложения", "Попытка разблокировки", "Не подтверждена", "")
                     AlertDialog.Builder(this)
                         .setTitle("Приложение осталось заблокировано")
                         .setMessage(message)
@@ -1985,6 +1998,10 @@ class MainActivity : Activity() {
                         .show()
                 }
             )
+        }, fullWidth())
+        lockPanel.addView(space(10))
+        lockPanel.addView(actionButton("Настроить блокировку телефона", false) {
+            openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
         lockPanel.addView(space(10))
         lockPanel.addView(text("Скриншоты и предпросмотр этого приложения заблокированы.", 10.5f, UI_MUTED))
