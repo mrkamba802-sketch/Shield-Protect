@@ -141,6 +141,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (this::preferences.isInitialized) {
+            DevicePolicyUninstallProtection.sync(this)
+        }
         if (this::contentHost.isInitialized) {
             if (preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)) {
                 ScanScheduler.enable(this)
@@ -317,7 +320,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.21"
+            text = "1.22"
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
@@ -2066,6 +2069,7 @@ class MainActivity : Activity() {
             .filter { it.first in selected }
             .map { it.second }
         val enabled = isAppLaunchLockServiceEnabled()
+        val systemPolicy = DevicePolicyUninstallProtection.sync(this)
 
         val panel = card()
         val header = LinearLayout(this).apply {
@@ -2086,8 +2090,32 @@ class MainActivity : Activity() {
         ))
         panel.addView(space(8))
         panel.addView(text(
-            "Список обновляется автоматически. Служба показывает PIN при запуске выбранных приложений и на поддерживаемых системных экранах их удаления. Android требует один раз вручную разрешить специальные возможности; без этого защита этих экранов не работает.",
+            "Список обновляется автоматически. Служба показывает PIN при запуске выбранных приложений и на некоторых экранах удаления. Но Accessibility не может отменить системное нажатие, если пользователь успел нажать «Удалить» раньше появления PIN.",
             10.5f, UI_MUTED
+        ))
+        panel.addView(space(7))
+        val policySummary = when {
+            !systemPolicy.isManaged ->
+                "Системный запрет удаления: НЕ АКТИВЕН. Android не зарегистрировал Shield Protect как Device Owner или Profile Owner."
+            systemPolicy.failedCount > 0 ->
+                "Режим управления активен, применено политик: " + systemPolicy.appliedCount +
+                    ", ошибок: " + systemPolicy.failedCount + "."
+            else ->
+                "Системная блокировка активна (" +
+                    (if (systemPolicy.isDeviceOwner) "Device Owner" else "Profile Owner") +
+                    "). Android получил запреты для " + systemPolicy.appliedCount + " приложений."
+        }
+        panel.addView(text(policySummary, 11f, if (systemPolicy.isManaged && systemPolicy.failedCount == 0) UI_ACCENT else UI_MUTED, true))
+        panel.addView(space(5))
+        panel.addView(text(
+            if (!systemPolicy.isManaged) {
+                "Настоящая блокировка быстрого удаления требует штатного управления устройством. Обычная активация специальных возможностей или администратора этого права не даёт. Настройка Device Owner на уже используемом телефоне может потребовать сброса данных — не делай этого без согласия владельца устройства и резервной копии."
+            } else if (systemPolicy.isProfileOwner) {
+                "Profile Owner действует только внутри рабочего профиля, не на личной части телефона."
+            } else {
+                "Shield Protect управляет политикой удаления на уровне всего управляемого устройства."
+            },
+            10f, UI_MUTED
         ))
         panel.addView(space(10))
         panel.addView(actionButton("Открыть настройки Android", true) {
@@ -2183,6 +2211,7 @@ class MainActivity : Activity() {
                     .putStringSet(AppLaunchLockPrefs.KEY_SELECTED_PACKAGES, changed.toSet())
                     .putBoolean(AppLaunchLockPrefs.KEY_CONFIGURED, true)
                     .apply()
+                DevicePolicyUninstallProtection.sync(this)
                 saveHistory(
                     "Защита приложений",
                     "Список приложений под PIN",
@@ -2213,6 +2242,7 @@ class MainActivity : Activity() {
             .putStringSet(AppLaunchLockPrefs.KEY_SELECTED_PACKAGES, selected.toSet())
             .putBoolean(AppLaunchLockPrefs.KEY_CONFIGURED, true)
             .apply()
+        DevicePolicyUninstallProtection.sync(this)
     }
 
     private fun isDefaultAppLockTarget(packageName: String, label: String): Boolean {
