@@ -150,6 +150,9 @@ class MainActivity : Activity() {
             }
             if (externalPickerActive) {
                 externalPickerActive = false
+                preferences.edit()
+                    .remove(AppLaunchLockPrefs.KEY_SELF_UNINSTALL_AUTHORIZED_UNTIL)
+                    .apply()
             }
             if (appLocked) {
                 showAppLockScreen()
@@ -320,7 +323,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.23"
+            text = "1.24"
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
@@ -2129,6 +2132,163 @@ class MainActivity : Activity() {
             }
         }, fullWidth())
         page.addView(panel)
+
+        val selfRemovalCard = card()
+        selfRemovalCard.addView(text("УПРАВЛЕНИЕ SHIELD PROTECT", 10f, UI_ACCENT, true))
+        selfRemovalCard.addView(space(7))
+        selfRemovalCard.addView(text(
+            "Удаление самого Shield Protect доступно только после повторной проверки собственного PIN. " +
+                "Если приложение управляет устройством, Android может ограничить снятие этой роли.",
+            10.5f, UI_MUTED
+        ))
+        selfRemovalCard.addView(space(9))
+        selfRemovalCard.addView(actionButton("Удалить Shield Protect", false) {
+            showSelfUninstallPinPrompt()
+        }, fullWidth())
+        page.addView(selfRemovalCard)
+    }
+
+    private fun showSelfUninstallPinPrompt() {
+        val pinInput = EditText(this).apply {
+            hint = "Шестизначный PIN Shield Protect"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(6))
+            maxLines = 1
+            setSingleLine(true)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(UI_BACKGROUND, UI_BORDER, 14)
+        }
+        val status = text("", 11f, UI_WARNING).apply { gravity = Gravity.CENTER }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(4), dp(18), dp(4))
+            addView(text("Введи PIN именно Shield Protect. PIN телефона Android не используется.", 12f, UI_MUTED))
+            addView(space(10))
+            addView(pinInput, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
+            ))
+            addView(space(6))
+            addView(status)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Удалить Shield Protect")
+            .setMessage("Сначала подтверди действие собственным PIN приложения.")
+            .setView(content)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Проверить PIN", null)
+            .create()
+
+        var verifying = false
+        dialog.setOnShowListener {
+            val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            button.setOnClickListener {
+                if (verifying) return@setOnClickListener
+                val candidate = pinInput.text.toString().toCharArray()
+                pinInput.text?.clear()
+                if (candidate.size != 6) {
+                    candidate.fill('\u0000')
+                    status.text = "Введи шестизначный PIN."
+                    return@setOnClickListener
+                }
+                verifying = true
+                button.isEnabled = false
+                button.text = "Проверка…"
+                thread(name = "shield-self-remove-pin") {
+                    val accepted = try {
+                        AppLaunchLockPin.verify(candidate)
+                    } catch (_: Exception) {
+                        candidate.fill('\u0000')
+                        false
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || !dialog.isShowing) return@runOnUiThread
+                        verifying = false
+                        button.isEnabled = true
+                        button.text = "Проверить PIN"
+                        if (accepted) {
+                            dialog.dismiss()
+                            continueSelfUninstallAfterPin()
+                        } else {
+                            status.text = "Неверный PIN Shield Protect."
+                            pinInput.requestFocus()
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun continueSelfUninstallAfterPin() {
+        val manager = getSystemService(android.content.Context.DEVICE_POLICY_SERVICE)
+            as? android.app.admin.DevicePolicyManager
+
+        when {
+            manager?.isDeviceOwnerApp(packageName) == true -> {
+                AlertDialog.Builder(this)
+                    .setTitle("Освободить устройство?")
+                    .setMessage(
+                        "Shield Protect зарегистрирован как Device Owner. Android помечает снятие " +
+                            "этой роли из приложения как устаревший тестовый способ. Часть политик " +
+                            "может сохраниться, операция может быть запрещена прошивкой. Это действие " +
+                            "не выполняет сброс телефона и не гарантирует успешное удаление. " +
+                            "Продолжай только на своём устройстве, с согласия его владельца и после резервного копирования."
+                    )
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Попробовать освободить") { _, _ ->
+                        val result = DevicePolicyUninstallProtection.releaseDeviceOwnerForUninstall(this)
+                        if (result.released) {
+                            openAndroidSelfUninstaller()
+                        } else {
+                            AlertDialog.Builder(this)
+                                .setTitle("Устройство не освобождено")
+                                .setMessage(result.message)
+                                .setPositiveButton("ОК", null)
+                                .show()
+                        }
+                    }
+                    .show()
+            }
+            manager?.isProfileOwnerApp(packageName) == true -> {
+                AlertDialog.Builder(this)
+                    .setTitle("Управляемый профиль")
+                    .setMessage(
+                        "Shield Protect зарегистрирован как Profile Owner. Приложение не будет " +
+                            "самостоятельно удалять рабочий профиль: это может стереть все данные " +
+                            "профиля, а не только Shield Protect. Обратись к владельцу профиля."
+                    )
+                    .setPositiveButton("ОК", null)
+                    .show()
+            }
+            else -> openAndroidSelfUninstaller()
+        }
+    }
+
+    private fun openAndroidSelfUninstaller() {
+        preferences.edit()
+            .putLong(
+                AppLaunchLockPrefs.KEY_SELF_UNINSTALL_AUTHORIZED_UNTIL,
+                System.currentTimeMillis() + 30_000L
+            )
+            .apply()
+        externalPickerActive = true
+        try {
+            startActivity(Intent(
+                Intent.ACTION_DELETE,
+                Uri.fromParts("package", packageName, null)
+            ))
+        } catch (_: Exception) {
+            externalPickerActive = false
+            preferences.edit()
+                .remove(AppLaunchLockPrefs.KEY_SELF_UNINSTALL_AUTHORIZED_UNTIL)
+                .apply()
+            AlertDialog.Builder(this)
+                .setMessage("Android не смог открыть системное окно удаления Shield Protect.")
+                .setPositiveButton("ОК", null)
+                .show()
+        }
     }
 
     private fun appLaunchChoices(): List<Pair<String, String>> {

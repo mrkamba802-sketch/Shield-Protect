@@ -26,6 +26,7 @@ internal object AppLaunchLockPrefs {
     const val KEY_SELECTED_PACKAGES = "app_launch_lock_packages"
     const val KEY_UNLOCKED_PACKAGE = "app_launch_lock_unlocked_package"
     const val KEY_CONFIGURED = "app_launch_lock_configured"
+    const val KEY_SELF_UNINSTALL_AUTHORIZED_UNTIL = "self_uninstall_authorized_until"
 }
 
 internal object AppLaunchLockPin {
@@ -150,6 +151,21 @@ class AppLockAccessibilityService : AccessibilityService() {
                     uninstallConfirmationVisible = confirmationVisible
                 }
                 targetPackage = activePackage
+                if (targetName == packageName) {
+                    val authorizedUntil = prefs.getLong(
+                        AppLaunchLockPrefs.KEY_SELF_UNINSTALL_AUTHORIZED_UNTIL, 0L
+                    )
+                    if (authorizedUntil >= System.currentTimeMillis() && authorizedUntil > 0L) {
+                        prefs.edit()
+                            .remove(AppLaunchLockPrefs.KEY_SELF_UNINSTALL_AUTHORIZED_UNTIL)
+                            .apply()
+                        uninstallAuthorizedTarget = targetName
+                    } else if (authorizedUntil > 0L) {
+                        prefs.edit()
+                            .remove(AppLaunchLockPrefs.KEY_SELF_UNINSTALL_AUTHORIZED_UNTIL)
+                            .apply()
+                    }
+                }
                 if (uninstallAuthorizedTarget == targetName) return
                 showLockOverlay(activePackage, targetLabel, targetName)
                 return
