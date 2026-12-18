@@ -47,6 +47,10 @@ class SecureVault(private val appNoBackupDirectory: File) {
         }
     }
 
+    fun ensureKeyAvailable() {
+        getOrCreateKey()
+    }
+
     fun createEncryptionCipher(): Cipher {
         val key = getOrCreateKey()
         return Cipher.getInstance("AES/GCM/NoPadding").apply {
@@ -249,7 +253,7 @@ class SecureVault(private val appNoBackupDirectory: File) {
                 .setKeySize(256)
                 .setRandomizedEncryptionRequired(true)
                 .setUserAuthenticationRequired(true)
-                .setUserAuthenticationParameters(0, authTypes)
+                .setUserAuthenticationParameters(AUTH_WINDOW_SECONDS, authTypes)
                 .build()
         )
         return generator.generateKey()
@@ -269,5 +273,6 @@ class SecureVault(private val appNoBackupDirectory: File) {
 
     companion object {
         const val MAX_FILE_BYTES = 100L * 1024L * 1024L
+        private const val AUTH_WINDOW_SECONDS = 10
     }
 }
