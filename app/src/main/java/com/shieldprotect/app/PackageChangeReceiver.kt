@@ -10,6 +10,7 @@ import android.content.Intent
  */
 class PackageChangeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        DevicePolicyUninstallProtection.sync(context)
         when (intent?.action) {
             Intent.ACTION_PACKAGE_ADDED,
             Intent.ACTION_PACKAGE_REPLACED -> {
