@@ -1982,7 +1982,7 @@ class MainActivity : Activity() {
         lockPanel.addView(actionButton("Разблокировать", true) {
             authenticateUser(
                 "Разблокировка Shield Protect",
-                "Подтверди личность отпечатком, лицом или PIN-кодом телефона",
+                "Подтверди личность сильной биометрией или PIN-кодом, паролем либо графическим ключом телефона",
                 onSuccess = {
                     appLocked = false
                     saveHistory("Защита приложения", "Вход в Shield Protect", "Разблокировано", "Системная проверка личности пройдена.")
@@ -2056,7 +2056,7 @@ class MainActivity : Activity() {
         val ready = canAuthenticateUser()
         page.addView(messageCard(
             if (ready) "СИСТЕМНАЯ АУТЕНТИФИКАЦИЯ ДОСТУПНА" else "НУЖНА БЛОКИРОВКА ТЕЛЕФОНА",
-            if (ready) "Для шифрования и расшифровки используется отпечаток/лицо или PIN, пароль либо графический ключ устройства."
+            if (ready) "Для шифрования и расшифровки используется сильная биометрия или PIN, пароль либо графический ключ устройства."
             else "Настрой PIN, пароль или графический ключ в Android. Без этого закрытое хранилище не будет открывать и сохранять файлы."
         ))
         page.addView(actionButton("Добавить файл в защищённое хранилище", true) {
@@ -2088,23 +2088,36 @@ class MainActivity : Activity() {
                     exportVaultEntry(entry.id)
                 }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
                 actions.addView(smallButton("Удалить") {
-                    AlertDialog.Builder(this)
-                        .setTitle("Удалить защищённый файл?")
-                        .setMessage("Зашифрованная копия будет удалена без возможности восстановления. Исходный файл не затрагивается.")
-                        .setNegativeButton("Отмена", null)
-                        .setPositiveButton("Удалить") { _, _ ->
-                            try {
-                                secureVault.delete(entry.id)
-                                saveHistory("Защищённое хранилище", "Удаление личного файла", "Удалено", "Удалена только зашифрованная копия.")
-                                showTab(TAB_VAULT)
-                            } catch (error: Exception) {
-                                AlertDialog.Builder(this)
-                                    .setMessage(error.message ?: "Не удалось удалить файл.")
-                                    .setPositiveButton("ОК", null)
-                                    .show()
-                            }
+                    authenticateUser(
+                        "Удалить личный файл",
+                        "Подтверди личность перед удалением зашифрованной копии",
+                        onSuccess = {
+                            AlertDialog.Builder(this)
+                                .setTitle("Удалить защищённый файл?")
+                                .setMessage("Зашифрованная копия будет удалена без возможности восстановления. Исходный файл не затрагивается.")
+                                .setNegativeButton("Отмена", null)
+                                .setPositiveButton("Удалить") { _, _ ->
+                                    try {
+                                        secureVault.delete(entry.id)
+                                        saveHistory("Защищённое хранилище", "Удаление личного файла", "Удалено", "Удалена только зашифрованная копия.")
+                                        showTab(TAB_VAULT)
+                                    } catch (error: Exception) {
+                                        AlertDialog.Builder(this)
+                                            .setMessage(error.message ?: "Не удалось удалить файл.")
+                                            .setPositiveButton("ОК", null)
+                                            .show()
+                                    }
+                                }
+                                .show()
+                        },
+                        onError = { message ->
+                            saveHistory("Защищённое хранилище", "Удаление личного файла", "Не подтверждено", "")
+                            AlertDialog.Builder(this)
+                                .setMessage("Файл не удалён. " + message)
+                                .setPositiveButton("ОК", null)
+                                .show()
                         }
-                        .show()
+                    )
                 }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
                 item.addView(actions)
                 page.addView(item)
