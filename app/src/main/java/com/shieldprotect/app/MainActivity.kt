@@ -323,7 +323,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.24"
+            text = "1.25"
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
@@ -2093,7 +2093,7 @@ class MainActivity : Activity() {
         ))
         panel.addView(space(8))
         panel.addView(text(
-            "Список обновляется автоматически. Служба показывает PIN при запуске выбранных приложений и на некоторых экранах удаления. Но Accessibility не может отменить системное нажатие, если пользователь успел нажать «Удалить» раньше появления PIN.",
+            "Список обновляется автоматически. На обычном устройстве PIN-экран Accessibility остаётся дополнительной защитой интерфейса. Только Device Owner может применять системный запрет удаления и запускать управляемое удаление из Shield Protect.",
             10.5f, UI_MUTED
         ))
         panel.addView(space(7))
@@ -2146,6 +2146,32 @@ class MainActivity : Activity() {
             showSelfUninstallPinPrompt()
         }, fullWidth())
         page.addView(selfRemovalCard)
+
+        val managedRemovalCard = card()
+        managedRemovalCard.addView(text("УДАЛЕНИЕ ПРИЛОЖЕНИЙ ЧЕРЕЗ SHIELD PROTECT", 10f, UI_ACCENT, true))
+        managedRemovalCard.addView(space(7))
+        managedRemovalCard.addView(text(
+            if (systemPolicy.isDeviceOwner) {
+                "Выбранные пользовательские приложения можно удалять только из этого раздела после PIN Shield Protect. " +
+                    "Запрос отправляется напрямую PackageInstaller. Если Android потребует отдельное действие, " +
+                    "оно не скрывается — Shield Protect покажет результат."
+            } else {
+                "Удаление без обычного системного окна Android доступно только в режиме Device Owner. " +
+                    "Обычная установка APK или включение Accessibility этого полномочия не дают."
+            },
+            10.5f, UI_MUTED
+        ))
+        managedRemovalCard.addView(space(9))
+        managedRemovalCard.addView(actionButton(
+            if (systemPolicy.isDeviceOwner) "Удалить выбранное приложение" else "Доступно в режиме Device Owner",
+            false
+        ) {
+            showManagedUninstallPicker()
+        }.apply {
+            isEnabled = systemPolicy.isDeviceOwner && !isBusy
+            alpha = if (systemPolicy.isDeviceOwner) 1f else 0.55f
+        }, fullWidth())
+        page.addView(managedRemovalCard)
     }
 
     private fun showSelfUninstallPinPrompt() {
@@ -2286,6 +2312,240 @@ class MainActivity : Activity() {
                 .apply()
             AlertDialog.Builder(this)
                 .setMessage("Android не смог открыть системное окно удаления Shield Protect.")
+                .setPositiveButton("ОК", null)
+                .show()
+        }
+    }
+
+    private fun showManagedUninstallPicker() {
+        val manager = getSystemService(android.content.Context.DEVICE_POLICY_SERVICE)
+            as? android.app.admin.DevicePolicyManager
+        if (manager?.isDeviceOwnerApp(packageName) != true) {
+            AlertDialog.Builder(this)
+                .setTitle("Нужно управление Device Owner")
+                .setMessage(
+                    "Без Device Owner Android не предоставляет Shield Protect право на системное удаление без стандартного диалога. " +
+                        "Системное подтверждение не будет обходиться."
+                )
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+
+        val selected = preferences.getStringSet(
+            AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
+            emptySet()
+        )?.toSet() ?: emptySet()
+
+        // Limit the removal picker to user-installed apps explicitly selected in Shield Protect.
+        // Preinstalled/system packages (including Settings and Google Play) cannot be removed here.
+        val removable = appLaunchChoices().mapNotNull { (target, label) ->
+            if (target == packageName || target !in selected) return@mapNotNull null
+            val info = try {
+                packageManager.getApplicationInfo(target, 0)
+            } catch (_: Exception) {
+                return@mapNotNull null
+            }
+            val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+            if ((info.flags and systemFlags) != 0) null else target to label
+        }
+
+        if (removable.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Нет доступных приложений")
+                .setMessage(
+                    "В списке PIN нет устанавливаемых пользователем приложений для удаления. " +
+                        "Предустановленные системные приложения, включая Настройки и Google Play, " +
+                        "этой функцией не удаляются."
+                )
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+
+        val labels = removable.map { (target, label) -> "$label · $target" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Удалить приложение")
+            .setMessage("Выбери приложение, которое нужно удалить через Shield Protect.")
+            .setItems(labels) { _, which ->
+                val chosen = removable[which]
+                showManagedUninstallPinPrompt(chosen.first, chosen.second)
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showManagedUninstallPinPrompt(targetPackage: String, targetLabel: String) {
+        val pinInput = EditText(this).apply {
+            hint = "Шестизначный PIN Shield Protect"
+            textSize = 17f
+            gravity = Gravity.CENTER
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(6))
+            maxLines = 1
+            setSingleLine(true)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(UI_BACKGROUND, UI_BORDER, 14)
+        }
+        val status = text("", 11f, UI_WARNING).apply { gravity = Gravity.CENTER }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(4), dp(18), dp(4))
+            addView(text(
+                "Для удаления $targetLabel введи PIN Shield Protect. PIN телефона Android не используется.",
+                12f, UI_MUTED
+            ))
+            addView(space(10))
+            addView(pinInput, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
+            ))
+            addView(space(6))
+            addView(status)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Подтвердить удаление")
+            .setView(content)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Проверить PIN", null)
+            .create()
+
+        var verifying = false
+        dialog.setOnShowListener {
+            val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            button.setOnClickListener {
+                if (verifying) return@setOnClickListener
+                val candidate = pinInput.text.toString().toCharArray()
+                pinInput.text?.clear()
+                if (candidate.size != 6) {
+                    candidate.fill('\u0000')
+                    status.text = "Введи шестизначный PIN."
+                    return@setOnClickListener
+                }
+                verifying = true
+                button.isEnabled = false
+                button.text = "Проверка…"
+                thread(name = "shield-managed-uninstall-pin") {
+                    val accepted = try {
+                        AppLaunchLockPin.verify(candidate)
+                    } catch (_: Exception) {
+                        candidate.fill('\u0000')
+                        false
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed || !dialog.isShowing) return@runOnUiThread
+                        verifying = false
+                        button.isEnabled = true
+                        button.text = "Проверить PIN"
+                        if (accepted) {
+                            dialog.dismiss()
+                            confirmManagedUninstall(targetPackage, targetLabel)
+                        } else {
+                            status.text = "Неверный PIN Shield Protect."
+                            pinInput.requestFocus()
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun confirmManagedUninstall(targetPackage: String, targetLabel: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Удалить $targetLabel?")
+            .setMessage(
+                "Shield Protect отправит системный запрос на удаление этого приложения. " +
+                    "Данные, хранящиеся внутри приложения, могут быть удалены. " +
+                    "Остальные приложения останутся под прежней защитой."
+            )
+            .setNegativeButton("Не удалять", null)
+            .setPositiveButton("Удалить") { _, _ ->
+                requestManagedUninstall(targetPackage)
+            }
+            .show()
+    }
+
+    private fun requestManagedUninstall(targetPackage: String) {
+        val manager = getSystemService(android.content.Context.DEVICE_POLICY_SERVICE)
+            as? android.app.admin.DevicePolicyManager
+        if (manager?.isDeviceOwnerApp(packageName) != true) {
+            AlertDialog.Builder(this)
+                .setMessage("Режим Device Owner больше не активен. Удаление не запущено.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+
+        val selected = preferences.getStringSet(
+            AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
+            emptySet()
+        )?.toSet() ?: emptySet()
+        if (targetPackage !in selected || targetPackage == packageName) {
+            AlertDialog.Builder(this)
+                .setMessage("Это приложение больше не находится в списке защищённых приложений.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+
+        val info = try {
+            packageManager.getApplicationInfo(targetPackage, 0)
+        } catch (_: Exception) {
+            AlertDialog.Builder(this)
+                .setMessage("Приложение уже не установлено.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+        val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+        if ((info.flags and systemFlags) != 0) {
+            AlertDialog.Builder(this)
+                .setMessage("Предустановленные системные приложения этой функцией не удаляются.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+
+        try {
+            // Keep uninstallBlocked=true. The Device Owner's direct PackageInstaller
+            // request is distinct from a user uninstall attempt in Settings/Play Store.
+            val admin = android.content.ComponentName(
+                this,
+                ShieldDeviceAdminReceiver::class.java
+            )
+            manager.setUninstallBlocked(admin, targetPackage, true)
+
+            val callbackIntent = Intent(this, PackageRemovalStatusReceiver::class.java).apply {
+                action = PackageRemovalStatusReceiver.ACTION_UNINSTALL_RESULT
+                putExtra(PackageRemovalStatusReceiver.EXTRA_TARGET_PACKAGE, targetPackage)
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+            val callback = PendingIntent.getBroadcast(
+                this,
+                targetPackage.hashCode(),
+                callbackIntent,
+                pendingFlags
+            )
+            packageManager.packageInstaller.uninstall(targetPackage, callback.intentSender)
+            android.widget.Toast.makeText(
+                this,
+                "Запрос на удаление отправлен Android. Остальные блокировки не изменены.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        } catch (error: SecurityException) {
+            AlertDialog.Builder(this)
+                .setTitle("Нет системного разрешения")
+                .setMessage(
+                    "Android не разрешил удалить приложение через PackageInstaller: " +
+                        (error.message ?: "недостаточно полномочий.")
+                )
+                .setPositiveButton("ОК", null)
+                .show()
+        } catch (error: Exception) {
+            AlertDialog.Builder(this)
+                .setTitle("Не удалось запустить удаление")
+                .setMessage(error.message ?: error.javaClass.simpleName)
                 .setPositiveButton("ОК", null)
                 .show()
         }
