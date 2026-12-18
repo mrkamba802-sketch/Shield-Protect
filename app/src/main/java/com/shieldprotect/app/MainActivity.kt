@@ -8,6 +8,9 @@ import android.content.ContentValues
 import android.app.PendingIntent
 import android.app.KeyguardManager
 import android.content.Intent
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -55,6 +58,13 @@ class MainActivity : Activity() {
     private var pendingMonitoringStart = false
     private var pendingExportFile: File? = null
     private var pendingSafePhoto: File? = null
+    private var pendingVaultExportFile: File? = null
+    private var pendingVaultExportName: String = "private-file"
+    private var externalPickerActive = false
+    private var appLockEnabled = false
+    private var appLocked = false
+    private var authenticationInProgress = false
+    private val secureVault by lazy { SecureVault(noBackupFilesDir) }
 
     private var appFindings: List<AppFinding> = emptyList()
     private var checkedAppCount = 0
@@ -100,6 +110,13 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        appLockEnabled = preferences.getBoolean(KEY_APP_LOCK_ENABLED, false)
+        appLocked = appLockEnabled
+        // Sensitive screens must not appear in screenshots or recents previews.
+        window.setFlags(
+            android.view.WindowManager.LayoutParams.FLAG_SECURE,
+            android.view.WindowManager.LayoutParams.FLAG_SECURE
+        )
         checkedAppCount = preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED, 0)
         if (preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)) {
             ScanScheduler.enable(this)
@@ -108,7 +125,11 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.rgb(5, 16, 31)
         ensureNotificationChannels()
         buildAppShell()
-        maybePromptNotificationPermission()
+        if (appLocked) {
+            showAppLockScreen()
+        } else {
+            maybePromptNotificationPermission()
+        }
     }
 
     override fun onResume() {
@@ -117,13 +138,32 @@ class MainActivity : Activity() {
             if (preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)) {
                 ScanScheduler.enable(this)
             }
-            showTab(currentTab)
+            if (externalPickerActive) {
+                externalPickerActive = false
+            }
+            if (appLocked) {
+                showAppLockScreen()
+            } else {
+                showTab(currentTab)
+            }
         }
+    }
+
+    override fun onStop() {
+        if (this::preferences.isInitialized &&
+            appLockEnabled &&
+            !externalPickerActive &&
+            !authenticationInProgress
+        ) {
+            appLocked = true
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {
         pendingSelectedFile?.delete()
         pendingSafePhoto?.delete()
+        pendingVaultExportFile?.delete()
         super.onDestroy()
     }
 
@@ -185,6 +225,7 @@ class MainActivity : Activity() {
     }
 
     private fun showTab(tab: String) {
+        if (appLocked) return
         currentTab = tab
         contentHost.removeAllViews()
         val scroll = ScrollView(this).apply {
@@ -228,8 +269,8 @@ class MainActivity : Activity() {
                 if (selected) UI_ACCENT_STROKE else Color.TRANSPARENT,
                 15
             )
-            button.isEnabled = !isBusy
-            button.alpha = if (isBusy && !selected) 0.58f else 1f
+            button.isEnabled = !isBusy && !appLocked
+            button.alpha = if ((isBusy && !selected) || appLocked) 0.42f else 1f
         }
     }
 
@@ -1085,6 +1126,11 @@ class MainActivity : Activity() {
         ) { chooseSafePhoto() }
 
         addQuickAction(
+            page, "▤", "Защищённое хранилище",
+            "Личные файлы, зашифрованные ключом Android Keystore"
+        ) { showTab(TAB_VAULT) }
+
+        addQuickAction(
             page, "▣", "Карантин",
             "Управление сохранёнными копиями файлов"
         ) { showTab(TAB_QUARANTINE) }
@@ -1524,12 +1570,14 @@ class MainActivity : Activity() {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
         }
+        externalPickerActive = true
         startActivityForResult(intent, REQUEST_FILE)
     }
 
     private fun chooseMonitorFolder() {
         if (isBusy) return
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        externalPickerActive = true
         startActivityForResult(intent, REQUEST_FOLDER)
     }
 
@@ -1648,6 +1696,7 @@ class MainActivity : Activity() {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "image/jpeg"
         }
+        externalPickerActive = true
         startActivityForResult(intent, REQUEST_SAFE_PHOTO)
     }
 
@@ -2347,6 +2396,7 @@ class MainActivity : Activity() {
             type = "application/octet-stream"
             putExtra(Intent.EXTRA_TITLE, entry.originalName)
         }
+        externalPickerActive = true
         startActivityForResult(intent, REQUEST_EXPORT)
     }
 
