@@ -15,8 +15,6 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.provider.Settings
-import android.os.Handler
-import android.os.Looper
 import java.security.MessageDigest
 import java.util.Locale
 import javax.crypto.SecretKeyFactory
@@ -70,10 +68,6 @@ class AppLockAccessibilityService : AccessibilityService() {
     private var activeUninstallTarget: String? = null
     private var uninstallAuthorizedTarget: String? = null
     private var verifying = false
-    private val sessionHandler = Handler(Looper.getMainLooper())
-    private var lastForegroundPackage: String? = null
-    private var pendingAppUnlockReset: Runnable? = null
-    private var pendingUninstallReset: Runnable? = null
 
     private val prefs by lazy {
         getSharedPreferences(AppLaunchLockPrefs.PREFS_NAME, Context.MODE_PRIVATE)
@@ -90,54 +84,34 @@ class AppLockAccessibilityService : AccessibilityService() {
         serviceInfo = config
 
         // Never keep a previous session unlocked after the service reconnects.
-        cancelPendingAppUnlockReset()
-        cancelPendingUninstallReset()
         prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
         targetPackage = null
         activeUninstallTarget = null
         uninstallAuthorizedTarget = null
-        lastForegroundPackage = null
         removeLockOverlay()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val activePackage = event?.packageName?.toString() ?: return
-        if (isTransientPackage(activePackage)) {
-            // A keyboard, permission prompt or system shade is not an app exit.
-            // Cancel any pending session reset while one of these overlays is visible.
-            cancelPendingAppUnlockReset()
-            return
-        }
-
-        // The lock overlay is modal: do not react to accessibility events generated
-        // while the user is entering the PIN.
+        if (isTransientPackage(activePackage)) return
         if (overlayView != null) return
 
-        // Only window-state events indicate a foreground change. Preserve the
-        // current authorization through IME, System UI and permission-dialog events,
-        // but begin ending it when another real app or system screen takes focus.
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            lastForegroundPackage = activePackage
-            val currentUnlocked = prefs.getString(
-                AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE,
-                null
-            )
-            if (currentUnlocked != null && activePackage != currentUnlocked &&
-                !isTransientPackage(activePackage)
-            ) {
-                scheduleAppUnlockReset(currentUnlocked)
+        val isWindowTransition = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+
+        // A PIN unlock belongs to one foreground app session. Keep it through
+        // content changes inside the app, but clear it as soon as another real
+        // app/system screen becomes foreground.
+        if (isWindowTransition) {
+            val unlockedPackage = prefs.getString(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE, null)
+            if (unlockedPackage != null && unlockedPackage != activePackage) {
+                prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
+                if (targetPackage == unlockedPackage) targetPackage = null
             }
         }
 
-        // Track uninstall sessions independently from app-launch sessions.
-        // Settings/installer windows can change their visible labels several times
-        // during one removal flow; a successful PIN must survive those changes.
+        // Keep the uninstall authorization across all Settings/installer screens.
+        // Their window contents can change during one removal operation.
         if (isUninstallHost(activePackage)) {
-            cancelPendingUninstallReset()
-            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-                lastForegroundPackage = activePackage
-            }
-
             val protectedTarget = findProtectedUninstallTarget()
             if (protectedTarget != null) {
                 val (targetName, targetLabel) = protectedTarget
@@ -150,57 +124,31 @@ class AppLockAccessibilityService : AccessibilityService() {
                 showLockOverlay(activePackage, targetLabel, targetName)
                 return
             }
-
-            // Do not revoke authorization just because the installer temporarily
-            // stops exposing the app name or the word "uninstall" in its UI tree.
             if (activeUninstallTarget != null) return
-        } else if (
-            activeUninstallTarget != null &&
-            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            !isTransientPackage(activePackage)
-        ) {
-            scheduleUninstallReset(activeUninstallTarget!!)
+        } else if (isWindowTransition && activeUninstallTarget != null) {
+            activeUninstallTarget = null
+            uninstallAuthorizedTarget = null
+            if (targetPackage != null && isUninstallHost(targetPackage!!)) {
+                targetPackage = null
+            }
         }
 
-        val selected = prefs.getStringSet(
-            AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
-            emptySet()
-        )?.toSet() ?: emptySet()
+        if (!isWindowTransition) return
+
+        val selected = prefs.getStringSet(AppLaunchLockPrefs.KEY_SELECTED_PACKAGES, emptySet())?.toSet() ?: emptySet()
+        if (activePackage !in selected) return
 
         val unlocked = prefs.getString(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE, null)
-
-        // Only window-state changes represent a real foreground-app transition.
-        // Content-change events from menus/dialogs within the same app must not
-        // end the authorized session.
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-
-        if (activePackage in selected) {
-            cancelPendingAppUnlockReset()
-            if (activeUninstallTarget != null) {
-                cancelPendingUninstallReset()
-                activeUninstallTarget = null
-                uninstallAuthorizedTarget = null
-            }
-            if (unlocked == activePackage) {
-                targetPackage = activePackage
-                return
-            }
-
-            // A different protected app became foreground; the previous app's
-            // session is over, so require a fresh PIN for this app.
-            if (unlocked != null && unlocked != activePackage) {
-                prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
-            }
+        if (unlocked == activePackage) {
             targetPackage = activePackage
-            showLockOverlay(activePackage)
             return
         }
 
-        // The reset was already scheduled above from a window-state change.
-        // Re-entry into the protected app cancels it in the selected-package branch.
+        targetPackage = activePackage
+        showLockOverlay(activePackage)
     }
 
-    private fun isTransientPackage(activePackage: String): Boolean {
+        private fun isTransientPackage(activePackage: String): Boolean {
         if (isInputMethod(activePackage)) return true
         return activePackage in setOf(
             "com.android.systemui",
@@ -209,53 +157,6 @@ class AppLockAccessibilityService : AccessibilityService() {
             "com.android.providers.settings",
             "com.android.shell"
         )
-    }
-
-    private fun scheduleAppUnlockReset(unlockedPackage: String) {
-        if (pendingAppUnlockReset != null) return
-        val reset = Runnable {
-            val currentUnlocked = prefs.getString(
-                AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE,
-                null
-            )
-            if (currentUnlocked == unlockedPackage &&
-                lastForegroundPackage != unlockedPackage
-            ) {
-                prefs.edit().remove(AppLaunchLockPrefs.KEY_UNLOCKED_PACKAGE).apply()
-                if (targetPackage == unlockedPackage) targetPackage = null
-            }
-            pendingAppUnlockReset = null
-        }
-        pendingAppUnlockReset = reset
-        sessionHandler.postDelayed(reset, 650L)
-    }
-
-    private fun cancelPendingAppUnlockReset() {
-        pendingAppUnlockReset?.let(sessionHandler::removeCallbacks)
-        pendingAppUnlockReset = null
-    }
-
-    private fun scheduleUninstallReset(uninstallTarget: String) {
-        if (pendingUninstallReset != null) return
-        val reset = Runnable {
-            if (activeUninstallTarget == uninstallTarget &&
-                lastForegroundPackage?.let { !isUninstallHost(it) && !isTransientPackage(it) } == true
-            ) {
-                activeUninstallTarget = null
-                uninstallAuthorizedTarget = null
-                if (targetPackage != null && isUninstallHost(targetPackage!!)) {
-                    targetPackage = null
-                }
-            }
-            pendingUninstallReset = null
-        }
-        pendingUninstallReset = reset
-        sessionHandler.postDelayed(reset, 650L)
-    }
-
-    private fun cancelPendingUninstallReset() {
-        pendingUninstallReset?.let(sessionHandler::removeCallbacks)
-        pendingUninstallReset = null
     }
 
     private fun isUninstallHost(activePackage: String): Boolean =
@@ -325,14 +226,10 @@ class AppLockAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        cancelPendingAppUnlockReset()
-        cancelPendingUninstallReset()
         removeLockOverlay()
     }
 
     override fun onDestroy() {
-        cancelPendingAppUnlockReset()
-        cancelPendingUninstallReset()
         removeLockOverlay()
         super.onDestroy()
     }
