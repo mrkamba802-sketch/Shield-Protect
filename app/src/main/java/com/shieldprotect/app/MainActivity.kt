@@ -311,7 +311,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.11"
+            text = "1.12"
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
@@ -939,7 +939,7 @@ class MainActivity : Activity() {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
         page.addView(space(8))
-        page.addView(text("Shield Protect 1.11", 10f, UI_MUTED))
+        page.addView(text("Shield Protect 1.12", 10f, UI_MUTED))
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
@@ -1942,9 +1942,151 @@ class MainActivity : Activity() {
             .show()
     }
 
+
+    private fun buildAppLaunchLockPanel(page: LinearLayout) {
+        val selected = preferences.getStringSet(
+            AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
+            emptySet()
+        )?.toSet() ?: emptySet()
+        val appNames = appLaunchChoices()
+            .filter { it.first in selected }
+            .map { it.second }
+        val enabled = isAppLaunchLockServiceEnabled()
+
+        val panel = card()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(
+            text("БЛОКИРОВКА ЗАПУСКА", 10f, UI_ACCENT, true),
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        header.addView(statusBadge(if (enabled) "ВКЛ" else "ВЫКЛ", enabled))
+        panel.addView(header)
+        panel.addView(space(7))
+        panel.addView(text(
+            if (enabled) "PIN-проверка включена для выбранных приложений"
+            else "Выбери приложения и включи службу доступности",
+            12f, UI_TEXT, true
+        ))
+        panel.addView(space(7))
+        panel.addView(text(
+            if (appNames.isEmpty()) "Приложения не выбраны"
+            else "Под PIN: " + appNames.joinToString(", "),
+            10.5f, UI_MUTED
+        ))
+        panel.addView(space(10))
+        panel.addView(actionButton("Выбрать приложения", false) {
+            showAppLaunchLockPicker()
+        }, fullWidth())
+        panel.addView(space(6))
+        panel.addView(actionButton(
+            if (enabled) "Настройки службы доступности" else "Включить службу доступности",
+            true
+        ) {
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (_: Exception) {
+                AlertDialog.Builder(this)
+                    .setMessage("Не удалось открыть настройки специальных возможностей Android.")
+                    .setPositiveButton("ОК", null)
+                    .show()
+            }
+        }, fullWidth())
+        panel.addView(space(8))
+        panel.addView(text(
+            "Служба отслеживает только названия активных приложений и не читает содержимое экранов. Её можно отключить в системных настройках. Эта функция не блокирует загрузки, установки или удаление приложений.",
+            10f, UI_MUTED
+        ))
+        page.addView(panel)
+    }
+
+    private fun appLaunchChoices(): List<Pair<String, String>> {
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(launcher, PackageManager.MATCH_ALL)
+            .mapNotNull { resolved ->
+                val info = resolved.activityInfo ?: return@mapNotNull null
+                if (info.packageName == packageName) null
+                else info.packageName to resolved.loadLabel(packageManager).toString()
+            }
+            .distinctBy { it.first }
+            .sortedBy { it.second.lowercase(Locale.getDefault()) }
+    }
+
+    private fun isAppLaunchLockServiceEnabled(): Boolean {
+        val component = android.content.ComponentName(
+            this,
+            AppLockAccessibilityService::class.java
+        ).flattenToString()
+        val enabledServices = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        return enabledServices.split(':').any { it.equals(component, ignoreCase = true) }
+    }
+
+    private fun showAppLaunchLockPicker() {
+        val apps = appLaunchChoices()
+        if (apps.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setMessage("Не удалось получить список приложений с ярлыками запуска.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+
+        val configured = preferences.getBoolean(AppLaunchLockPrefs.KEY_CONFIGURED, false)
+        val stored = preferences.getStringSet(
+            AppLaunchLockPrefs.KEY_SELECTED_PACKAGES,
+            emptySet()
+        )?.toSet() ?: emptySet()
+        val selected = if (configured) {
+            stored.toMutableSet()
+        } else {
+            apps.filter { isDefaultAppLockTarget(it.first, it.second) }
+                .map { it.first }
+                .toMutableSet()
+        }
+        val checked = BooleanArray(apps.size) { index -> apps[index].first in selected }
+        val changed = selected.toMutableSet()
+        val labels = apps.map { it.second + " · " + it.first }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Приложения под PIN")
+            .setMessage("Выбери приложения, при открытии которых нужен PIN-код.")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                val packageName = apps[which].first
+                if (isChecked) changed.add(packageName) else changed.remove(packageName)
+            }
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                preferences.edit()
+                    .putStringSet(AppLaunchLockPrefs.KEY_SELECTED_PACKAGES, changed.toSet())
+                    .putBoolean(AppLaunchLockPrefs.KEY_CONFIGURED, true)
+                    .apply()
+                saveHistory(
+                    "Защита приложений",
+                    "Список приложений под PIN",
+                    "Сохранено",
+                    changed.size.toString() + " приложений"
+                )
+                showTab(currentTab)
+            }
+            .show()
+    }
+
+    private fun isDefaultAppLockTarget(packageName: String, label: String): Boolean {
+        val value = (packageName + " " + label).lowercase(Locale.getDefault())
+        return listOf("sber", "сбер", "yandex", "яндекс", "google play", "play store")
+            .any { value.contains(it) }
+    }
+
     private fun buildPrivacyConsole(page: LinearLayout) {
         buildHeader(page, "Консоль защиты")
         page.addView(space(13))
+        buildAppLaunchLockPanel(page)
+        page.addView(space(8))
 
         val appLockCard = card()
         val header = LinearLayout(this).apply {
