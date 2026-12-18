@@ -11,8 +11,8 @@ android {
         applicationId = "com.shieldprotect.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.16"
+        versionCode = 18
+        versionName = "1.17"
     }
 
     compileOptions {
