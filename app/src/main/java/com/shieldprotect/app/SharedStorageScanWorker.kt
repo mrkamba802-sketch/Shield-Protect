@@ -85,6 +85,7 @@ class SharedStorageScanWorker(
                 findingCount = result.suspiciousApks.size,
                 reasons = result.suspiciousApks.flatMap { it.reasons }
             )
+            runCatching {
             if (!result.truncated && result.unreadableEntries == 0) {
                 ThreatTrendStore(applicationContext.noBackupFilesDir).record(
                     source = ThreatTrendSource.SHARED_STORAGE,
@@ -102,6 +103,7 @@ class SharedStorageScanWorker(
                         )
                     }
                 )
+            }
             }
             postFindings(result.suspiciousApks, preferences)
             Result.success()

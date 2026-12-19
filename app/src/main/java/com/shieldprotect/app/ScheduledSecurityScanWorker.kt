@@ -93,6 +93,7 @@ class ScheduledSecurityScanWorker(
                 findingCount = findings.size,
                 reasons = findings.flatMap { it.reasons }
             )
+            runCatching {
             ThreatTrendStore(applicationContext.noBackupFilesDir).record(
                 source = ThreatTrendSource.INSTALLED_APPS,
                 timestamp = now,
@@ -109,6 +110,7 @@ class ScheduledSecurityScanWorker(
                     )
                 }
             )
+            }
             postNewFindingsIfAllowed(findings, preferences)
             Result.success()
         } catch (_: SecurityException) {

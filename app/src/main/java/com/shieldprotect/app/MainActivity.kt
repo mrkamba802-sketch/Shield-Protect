@@ -2322,39 +2322,47 @@ class MainActivity : Activity() {
     }
 
     private fun recordInstalledAppTrend(findings: List<AppFinding>, timestamp: Long) {
-        val trendFindings = findings.map { finding ->
-            val categories = ThreatReasonExplainer.categories(finding.reasons)
-                .sorted()
-                .joinToString("|")
-            ThreatTrendFinding(
-                id = ThreatTrendStore.fingerprint(
-                    ThreatTrendSource.INSTALLED_APPS,
-                    finding.packageName + "|" + categories
-                ),
-                severity = ThreatTrendStore.severityFor(finding.score)
-            )
+        try {
+            val trendFindings = findings.map { finding ->
+                val categories = ThreatReasonExplainer.categories(finding.reasons)
+                    .sorted()
+                    .joinToString("|")
+                ThreatTrendFinding(
+                    id = ThreatTrendStore.fingerprint(
+                        ThreatTrendSource.INSTALLED_APPS,
+                        finding.packageName + "|" + categories
+                    ),
+                    severity = ThreatTrendStore.severityFor(finding.score)
+                )
+            }
+            threatTrendStore.record(ThreatTrendSource.INSTALLED_APPS, timestamp, trendFindings)
+        } catch (_: Exception) {
+            // History must not interrupt the actual scan or result display.
         }
-        threatTrendStore.record(ThreatTrendSource.INSTALLED_APPS, timestamp, trendFindings)
     }
 
     private fun recordSelectedFileTrend(report: FileReport, timestamp: Long) {
-        val findings = if (report.score > 0) {
-            listOf(
-                ThreatTrendFinding(
-                    id = ThreatTrendStore.fingerprint(
-                        ThreatTrendSource.SELECTED_FILE,
-                        report.sha256.lowercase(Locale.ROOT) + "|" + report.detectedType
-                    ),
-                    severity = ThreatTrendStore.severityFor(
-                        report.score,
-                        report.knownHashMatch
+        try {
+            val findings = if (report.score > 0) {
+                listOf(
+                    ThreatTrendFinding(
+                        id = ThreatTrendStore.fingerprint(
+                            ThreatTrendSource.SELECTED_FILE,
+                            report.sha256.lowercase(Locale.ROOT) + "|" + report.detectedType
+                        ),
+                        severity = ThreatTrendStore.severityFor(
+                            report.score,
+                            report.knownHashMatch
+                        )
                     )
                 )
-            )
-        } else {
-            emptyList()
+            } else {
+                emptyList()
+            }
+            threatTrendStore.record(ThreatTrendSource.SELECTED_FILE, timestamp, findings)
+        } catch (_: Exception) {
+            // Do not let a trend-history failure interrupt the file report.
         }
-        threatTrendStore.record(ThreatTrendSource.SELECTED_FILE, timestamp, findings)
     }
 
     private fun appFindingCard(finding: AppFinding): LinearLayout {
