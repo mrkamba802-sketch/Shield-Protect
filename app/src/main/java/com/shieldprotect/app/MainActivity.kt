@@ -986,7 +986,7 @@ class MainActivity : Activity() {
         val engine = card()
         engine.addView(text("ДВИЖОК АНАЛИЗА", 10f, UI_ACCENT, true))
         engine.addView(space(6))
-        engine.addView(text("Работает офлайн", 18f, UI_TEXT, true))
+        engine.addView(text("Локальный анализ · база угроз обновляется по запросу", 15f, UI_TEXT, true))
         engine.addView(text("Правила + ML по разрешениям APK", 11.5f, UI_MUTED))
         page.addView(engine)
 
@@ -4024,7 +4024,7 @@ class MainActivity : Activity() {
     private val UI_WARNING_STROKE = Color.rgb(129, 82, 45)
 
     companion object {
-        private const val APP_VERSION = "1.28"
+        private const val APP_VERSION = "1.29"
         private const val TAB_HOME = "home"
         private const val TAB_SCANNER = "scanner"
         private const val TAB_INTELLIGENCE = "intelligence"
