@@ -73,6 +73,7 @@ class MainActivity : Activity() {
 
     private var appFindings: List<AppFinding> = emptyList()
     private var checkedAppCount = 0
+    private var displayedInstalledScanTime = 0L
     private var lastFileReport: FileReport? = null
 
     private val sensitivePermissions = linkedMapOf(
@@ -126,6 +127,7 @@ class MainActivity : Activity() {
             android.view.WindowManager.LayoutParams.FLAG_SECURE
         )
         checkedAppCount = preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED, 0)
+        refreshStoredScanResults()
         if (preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)) {
             ScanScheduler.enable(this)
         }
@@ -144,6 +146,7 @@ class MainActivity : Activity() {
         super.onResume()
         if (this::preferences.isInitialized) {
             DevicePolicyUninstallProtection.sync(this)
+            refreshStoredScanResults()
         }
         if (this::contentHost.isInitialized) {
             if (preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)) {
@@ -325,7 +328,7 @@ class MainActivity : Activity() {
         titles.addView(text(subtitle, 19f, UI_TEXT, true))
         header.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
         val version = TextView(this).apply {
-            text = "1.27"
+            text = APP_VERSION
             textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(UI_MUTED)
@@ -359,12 +362,13 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val shield = TextView(this).apply {
-            text = "✓"
+            text = if (protectionReady) "✓" else "!"
             gravity = Gravity.CENTER
             textSize = 25f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            background = rounded(0xFF1B857C.toInt(), 0xFF54BFB1.toInt(), 18)
+            background = if (protectionReady) rounded(0xFF1B857C.toInt(), 0xFF54BFB1.toInt(), 18)
+                else rounded(UI_WARNING_CONTAINER, UI_WARNING_STROKE, 18)
         }
         statusLine.addView(shield, LinearLayout.LayoutParams(dp(50), dp(50)))
         val statusText = LinearLayout(this).apply {
@@ -372,16 +376,16 @@ class MainActivity : Activity() {
             setPadding(dp(12), 0, 0, 0)
         }
         statusText.addView(text(
-            if (protectionReady) "ЗАЩИТА ВКЛЮЧЕНА" else "SHIELD PROTECT",
+            if (protectionReady) "МОДУЛИ НАСТРОЕНЫ" else "РУЧНОЙ РЕЖИМ",
             9.5f, 0xFF8FE8D7.toInt(), true
         ))
         statusText.addView(space(4))
         statusText.addView(text(
             when {
-                autoEnabled && realtimeEnabled -> "Мониторинг активен"
-                autoEnabled -> "Автопроверки активны"
-                realtimeEnabled -> "Мониторинг папки активен"
-                else -> "Защита готова к запуску"
+                autoEnabled && realtimeEnabled -> "Плановые проверки и выбранная папка"
+                autoEnabled -> "Плановый аудит приложений примерно раз в 6 часов"
+                realtimeEnabled -> "Новые APK только в выбранной папке"
+                else -> "Запускай локальную проверку вручную"
             },
             14f, Color.WHITE, true
         ))
@@ -396,13 +400,16 @@ class MainActivity : Activity() {
         }, fullWidth())
         page.addView(hero)
 
-        page.addView(space(17))
+        page.addView(space(15))
+        buildSecurityOverview(page)
+
+        page.addView(space(4))
         sectionHeading(page, "Статистика", "")
         val stats = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val flaggedValue = if (appFindings.isNotEmpty()) appFindings.size
-            else preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS, 0)
-        val checked = statCard("ПРИЛОЖЕНИЯ", if (checkedAppCount == 0) "—" else checkedAppCount.toString(), "проверено")
-        val flagged = statCard("СИГНАЛЫ", if (checkedAppCount == 0) "—" else flaggedValue.toString(), "на проверку")
+        val hasCompletedScan = preferences.getLong(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SCAN, 0L) > 0L
+        val flaggedValue = preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS, 0)
+        val checked = statCard("ПРИЛОЖЕНИЯ", if (hasCompletedScan) checkedAppCount.toString() else "—", "проверено")
+        val flagged = statCard("РИСК-СИГНАЛЫ", if (hasCompletedScan) flaggedValue.toString() else "—", "не диагноз")
         stats.addView(checked.first, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
         stats.addView(flagged.first, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(5) })
         page.addView(stats)
@@ -420,6 +427,96 @@ class MainActivity : Activity() {
             page.addView(space(8))
             page.addView(messageCard("ПОСЛЕДНЕЕ СОБЫТИЕ", "${lastEntry.title} · ${formatDate(lastEntry.time)}"))
         }
+    }
+
+
+    private fun buildSecurityOverview(page: LinearLayout) {
+        val lastScan = preferences.getLong(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SCAN, 0L)
+        val checked = preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED, 0)
+        val findings = preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS, 0)
+        val age = if (lastScan > 0L) System.currentTimeMillis() - lastScan else Long.MAX_VALUE
+        val fresh = age in 0..86_400_000L
+        val scanStatus = when {
+            lastScan == 0L -> "НЕ ПРОВЕРЯЛОСЬ"
+            fresh -> "ЗА ПОСЛЕДНИЕ 24 ЧАСА"
+            else -> "НУЖНА НОВАЯ ПРОВЕРКА"
+        }
+        val autoEnabled = preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)
+        val folderEnabled = preferences.getBoolean(KEY_MONITOR_ACTIVE, false)
+        val modelReady = PermissionMlModel.get(this) != null
+
+        val box = card()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(
+            text("СОСТОЯНИЕ ПРОВЕРОК", 10f, UI_ACCENT, true),
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        header.addView(statusBadge(scanStatus, fresh))
+        box.addView(header)
+        box.addView(space(8))
+        box.addView(text(
+            if (lastScan > 0L) "Последняя проверка: ${formatDate(lastScan)}"
+            else "Полная проверка приложений ещё не запускалась.",
+            12f, UI_TEXT, true
+        ))
+        if (lastScan > 0L) {
+            box.addView(space(3))
+            box.addView(text(
+                "Проверено приложений: $checked · риск-сигналов: $findings",
+                10.5f, UI_MUTED
+            ))
+        }
+        box.addView(space(10))
+        addSecurityOverviewRow(
+            box,
+            "Плановые проверки",
+            if (autoEnabled) "Настроены · интервал около 6 часов" else "Выключены",
+            autoEnabled
+        )
+        addSecurityOverviewRow(
+            box,
+            "Мониторинг файлов",
+            if (folderEnabled) "Включён · только выбранная папка" else "Выключен",
+            folderEnabled
+        )
+        addSecurityOverviewRow(
+            box,
+            "Локальная ML-модель",
+            if (modelReady) "Загружена · анализ разрешений APK" else "Недоступна · работают правила",
+            modelReady
+        )
+        addSecurityOverviewRow(box, "База сигнатур SHA-256", "Не подключена", false)
+        box.addView(space(7))
+        box.addView(text(
+            "Сканер оценивает сочетания разрешений и компонентов APK. Он не подтверждает заражение, не анализирует поведение приложений в реальном времени и пока не использует базу известных вредоносных хешей.",
+            10f, UI_MUTED
+        ))
+        if (!autoEnabled) {
+            box.addView(space(9))
+            box.addView(actionButton("Включить плановые проверки", true) {
+                setAutoScanEnabled(true)
+            }, fullWidth())
+        }
+        page.addView(box)
+    }
+
+    private fun addSecurityOverviewRow(
+        box: LinearLayout,
+        label: String,
+        value: String,
+        enabled: Boolean
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(text(label, 10.5f, UI_MUTED), LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(statusBadge(value, enabled))
+        box.addView(row)
+        box.addView(space(6))
     }
 
     private fun buildScanner(page: LinearLayout) {
@@ -915,7 +1012,22 @@ class MainActivity : Activity() {
             13f, UI_TEXT, true
         ))
         modelCard.addView(space(4))
-        modelCard.addView(text("Результат — ориентир для ручной проверки.", 10.5f, UI_MUTED))
+        modelCard.addView(text("Порог сигнала: ${model?.thresholdPercent ?: 0}/100", 10.5f, UI_MUTED))
+        if (modelReady) {
+            val metrics = listOfNotNull(
+                model!!.validationAccuracyPercent?.let { "точность $it%" },
+                model!!.validationRecallPercent?.let { "полнота $it%" },
+                model!!.validationF1Percent?.let { "F1 $it%" }
+            )
+            if (metrics.isNotEmpty()) {
+                modelCard.addView(space(5))
+                modelCard.addView(text("Проверочная выборка: ${metrics.joinToString(" · ")}", 10.5f, UI_TEXT))
+            }
+            modelCard.addView(space(4))
+            modelCard.addView(text("Модель обучена на TUANDROMD (датасет 2020 года, ${model!!.trainingSamples} примеров). Эти метрики относятся к тестовой выборке, а не к текущему телефону.", 10f, UI_MUTED))
+        }
+        modelCard.addView(space(4))
+        modelCard.addView(text("Выход модели — сигнал для ручной проверки, а не вероятность заражения. Анализируются только разрешения из манифеста APK.", 10.5f, UI_MUTED))
         page.addView(modelCard)
 
         val signatures = card()
@@ -1195,7 +1307,7 @@ class MainActivity : Activity() {
             openSystemSettings(Settings.ACTION_SECURITY_SETTINGS)
         }, fullWidth())
         page.addView(space(8))
-        page.addView(text("Shield Protect 1.27", 10f, UI_MUTED))
+        page.addView(text("Shield Protect $APP_VERSION", 10f, UI_MUTED))
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
@@ -1255,7 +1367,7 @@ class MainActivity : Activity() {
         val positive = finding.score < 4
         box.addView(statusBadge(
             when {
-                finding.score >= 8 -> "ВЫСОКИЙ РИСК-СИГНАЛ"
+                finding.score >= 8 -> "СИЛЬНЫЙ РИСК-СИГНАЛ"
                 finding.score >= 4 -> "ПРОВЕРИТЬ"
                 else -> "НИЗКИЙ СИГНАЛ"
             },
@@ -1264,6 +1376,8 @@ class MainActivity : Activity() {
         box.addView(space(6))
         box.addView(text(finding.label, 14f, UI_TEXT, true))
         box.addView(text(finding.packageName, 10f, UI_MUTED))
+        box.addView(space(4))
+        box.addView(text("Это эвристический сигнал по разрешениям и компонентам, а не подтверждённое обнаружение вируса. Проверь издателя и источник приложения.", 10f, UI_MUTED))
         finding.reasons.take(3).forEach { reason ->
             box.addView(space(5))
             box.addView(text("• $reason", 10.5f, UI_MUTED))
@@ -1455,6 +1569,71 @@ class MainActivity : Activity() {
         } else entries.forEach { page.addView(historyCard(it)) }
     }
 
+    private fun refreshStoredScanResults() {
+        val lastScan = preferences.getLong(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SCAN, 0L)
+        if (lastScan <= displayedInstalledScanTime) return
+
+        val restored = try {
+            val stored = JSONArray(
+                preferences.getString(ScheduledSecurityScanWorker.KEY_AUTO_FINDINGS_JSON, "[]")
+            )
+            buildList {
+                for (index in 0 until stored.length()) {
+                    val item = stored.optJSONObject(index) ?: continue
+                    val reasonArray = item.optJSONArray("reasons")
+                    val reasons = if (reasonArray != null) {
+                        buildList {
+                            for (reasonIndex in 0 until reasonArray.length()) {
+                                reasonArray.optString(reasonIndex).takeIf { it.isNotBlank() }?.let { add(it) }
+                            }
+                        }
+                    } else {
+                        item.optString("reasons", "")
+                            .split(";")
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                    }
+                    add(AppFinding(
+                        label = item.optString("label", item.optString("package", "Приложение")),
+                        packageName = item.optString("package", ""),
+                        reasons = reasons,
+                        score = item.optInt("score", 0)
+                    ))
+                }
+            }.sortedByDescending { it.score }
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        appFindings = restored
+        checkedAppCount = preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED, 0)
+        displayedInstalledScanTime = lastScan
+    }
+
+    private fun persistInstalledScanResults(findings: List<AppFinding>, checked: Int) {
+        val scannedAt = System.currentTimeMillis()
+        val findingsJson = JSONArray()
+        findings.take(30).forEach { finding ->
+            findingsJson.put(JSONObject().apply {
+                put("label", finding.label)
+                put("package", finding.packageName)
+                put("score", finding.score)
+                put("reasons", JSONArray(finding.reasons))
+            })
+        }
+        preferences.edit()
+            .putLong(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SCAN, scannedAt)
+            .putInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED, checked)
+            .putInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS, findings.size)
+            .putString(
+                ScheduledSecurityScanWorker.KEY_AUTO_LAST_SUMMARY,
+                "Проверено: $checked · риск-сигналов: ${findings.size}"
+            )
+            .putString(ScheduledSecurityScanWorker.KEY_AUTO_FINDINGS_JSON, findingsJson.toString())
+            .apply()
+        displayedInstalledScanTime = scannedAt
+    }
+
     private fun startInstalledScan() {
         if (isBusy) return
         setBusy(true)
@@ -1480,6 +1659,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     appFindings = findings
                     checkedAppCount = checked
+                    persistInstalledScanResults(findings, checked)
                     isBusy = false
                     saveHistory(
                         "Приложения",
@@ -3709,6 +3889,7 @@ class MainActivity : Activity() {
     private val UI_WARNING_STROKE = Color.rgb(129, 82, 45)
 
     companion object {
+        private const val APP_VERSION = "1.28"
         private const val TAB_HOME = "home"
         private const val TAB_SCANNER = "scanner"
         private const val TAB_INTELLIGENCE = "intelligence"
