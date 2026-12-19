@@ -9,28 +9,68 @@ permissions:
   contents: read
 jobs:
   build:
-    name: Build debug APK
+    name: Build Shield Protect APKs
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
       - name: Set up Java
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
           packages: "platform-tools"
+
       - name: Install Android 16 SDK
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
-      - name: Assemble APK
+
+      - name: Detect stable release signing secrets
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SHIELD_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.SHIELD_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SHIELD_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SHIELD_RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Stable release signing is configured."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Stable release signing is not configured. Only a development debug APK will be produced."
+          fi
+
+      - name: Decode and validate release keystore
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SHIELD_RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.SHIELD_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SHIELD_RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SHIELD_RELEASE_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/shield-protect-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          {
+            echo "SHIELD_RELEASE_STORE_FILE=$KEYSTORE_PATH"
+            echo "SHIELD_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "SHIELD_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "SHIELD_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Assemble debug APK (development only)
         run: gradle --no-daemon assembleDebug
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -38,3 +78,31 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Assemble stable release APK
+        if: steps.signing.outputs.configured == 'true'
+        run: gradle --no-daemon assembleRelease
+
+      - name: Verify release APK signature
+        if: steps.signing.outputs.configured == 'true'
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
+
+      - name: Upload stable release APK
+        if: steps.signing.outputs.configured == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shield-protect-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Explain missing release signing configuration
+        if: steps.signing.outputs.configured != 'true'
+        run: |
+          {
+            echo "## Release APK not produced"
+            echo
+            echo "Add the four SHIELD_RELEASE_* repository secrets described in README.md."
+            echo "The debug APK is for development only and must not be used for version-to-version updates."
+          } >> "$GITHUB_STEP_SUMMARY"
