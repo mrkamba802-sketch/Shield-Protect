@@ -72,6 +72,7 @@ class MainActivity : Activity() {
     private val personalProtectionProfileStore by lazy { PersonalProtectionProfileStore(noBackupFilesDir) }
     private val threatIntelStore by lazy { ThreatIntelStore(noBackupFilesDir) }
     private val threatIntelSyncHistoryStore by lazy { ThreatIntelSyncHistoryStore(noBackupFilesDir) }
+    private val findingReviewStore by lazy { FindingReviewStore(noBackupFilesDir) }
     private val scanHistoryStore by lazy { ScanHistoryStore(this) }
     private var threatIntelSyncRunning = false
 
@@ -79,6 +80,10 @@ class MainActivity : Activity() {
     private var checkedAppCount = 0
     private var displayedInstalledScanTime = 0L
     private var lastFileReport: FileReport? = null
+    private var lastFileScanTime = 0L
+    private var findingRiskFilter = "all"
+    private var findingTypeFilter = "all"
+    private var findingStatusFilter = "all"
 
     private val sensitivePermissions = linkedMapOf(
         "android.permission.READ_SMS" to "Чтение SMS",
@@ -1117,12 +1122,8 @@ class MainActivity : Activity() {
         }
         
         page.addView(signatures)
-
         page.addView(space(8))
-        sectionHeading(page, "Найденные сигналы", "")
-        if (appFindings.isEmpty()) {
-            emptyState(page, "✧", "Нет результатов", "Запусти сканирование приложений.")
-        } else appFindings.forEach { page.addView(appFindingCard(it)) }
+        buildThreatFindingsManager(page)
     }
 
 
@@ -1693,10 +1694,12 @@ class MainActivity : Activity() {
                     .remove(SharedStorageScanWorker.KEY_NOTIFIED)
                     .apply()
                 scanHistoryStore.clear()
+                findingReviewStore.clear()
                 pendingSelectedFile?.delete()
                 pendingSelectedFile = null
                 pendingSelectedFileName = "selected-file"
                 lastFileReport = null
+                lastFileScanTime = 0L
                 appFindings = emptyList()
                 checkedAppCount = 0
                 displayedInstalledScanTime = 0L
@@ -1848,6 +1851,353 @@ class MainActivity : Activity() {
         ).apply { bottomMargin = dp(7) })
     }
 
+
+    private fun buildThreatFindingsManager(page: LinearLayout) {
+        sectionHeading(page, "Обнаруженные сигналы", "управление")
+        page.addView(text(
+            "Сигналы — это основания для ручной проверки, а не подтверждённый диагноз заражения. Отметки сохраняются локально.",
+            10.5f, UI_MUTED
+        ))
+        page.addView(space(7))
+        page.addView(text("УРОВЕНЬ РИСКА", 9f, UI_ACCENT, true))
+        addFindingFilterRow(page, findingRiskFilter, listOf(
+            "all" to "Все",
+            "high" to "Высокий",
+            "medium" to "Средний",
+            "low" to "Низкий"
+        )) { findingRiskFilter = it; showTab(currentTab) }
+        page.addView(space(5))
+        page.addView(text("ТИП", 9f, UI_ACCENT, true))
+        addFindingFilterRow(page, findingTypeFilter, listOf(
+            "all" to "Все",
+            "apps" to "Приложения",
+            "files" to "Файлы"
+        )) { findingTypeFilter = it; showTab(currentTab) }
+        page.addView(space(5))
+        page.addView(text("СТАТУС", 9f, UI_ACCENT, true))
+        addFindingFilterRow(page, findingStatusFilter, listOf(
+            "all" to "Все",
+            "new" to "Новые",
+            "reviewed" to "Просмотрено",
+            "ignored" to "Игнорируется"
+        )) { findingStatusFilter = it; showTab(currentTab) }
+
+        val discoveredAt = displayedInstalledScanTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val appItems = appFindings.map { finding ->
+            val key = appFindingReviewKey(finding)
+            val state = findingReviewStore.register(key, FindingReviewType.APP, discoveredAt)
+            Triple(finding, key, state)
+        }
+        val visibleApps = appItems.filter { (finding, _, state) ->
+            findingTypeFilter != "files" &&
+                matchesFindingRisk(finding.score, false) &&
+                matchesFindingStatus(state.status)
+        }
+        val fileReport = lastFileReport?.takeIf { it.score > 0 }
+        val fileState = fileReport?.let { report ->
+            val key = fileFindingReviewKey(report)
+            findingReviewStore.register(
+                key,
+                FindingReviewType.FILE,
+                lastFileScanTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+        }
+        val showFile = fileReport != null &&
+            findingTypeFilter != "apps" &&
+            matchesFindingRisk(fileReport.score, fileReport.knownHashMatch) &&
+            fileState != null &&
+            matchesFindingStatus(fileState.status)
+
+        val count = visibleApps.size + if (showFile) 1 else 0
+        page.addView(space(8))
+        page.addView(text("Показано: $count", 10.5f, UI_MUTED, true))
+        if (count == 0) {
+            emptyState(
+                page,
+                "✧",
+                "Подходящих сигналов нет",
+                "Измени фильтры или запусти новую проверку приложений/файла."
+            )
+        } else {
+            visibleApps.forEach { (finding, _, _) ->
+                page.addView(appFindingCard(finding))
+            }
+            if (showFile && fileReport != null) {
+                page.addView(selectedFileReportCard(fileReport, pendingSelectedFile?.exists() == true))
+            }
+        }
+
+        page.addView(space(8))
+        sectionHeading(page, "История статусов", "последние 12")
+        val events = try { findingReviewStore.events().take(12) } catch (_: Exception) { emptyList() }
+        if (events.isEmpty()) {
+            page.addView(text("Отметки пока не менялись.", 10.5f, UI_MUTED))
+        } else {
+            events.forEach { event ->
+                val typeLabel = if (event.type == FindingReviewType.APP) "Приложение" else "Файл"
+                val actionLabel = when (event.action) {
+                    FindingReviewAction.MARKED_REVIEWED -> "Отмечено как просмотренное"
+                    FindingReviewAction.IGNORED -> "Предупреждение проигнорировано"
+                    FindingReviewAction.RESTORED -> "Предупреждение возвращено"
+                }
+                page.addView(messageCard("$typeLabel · $actionLabel", formatDate(event.timestamp)))
+            }
+        }
+    }
+
+    private fun addFindingFilterRow(
+        page: LinearLayout,
+        selected: String,
+        options: List<Pair<String, String>>,
+        onSelect: (String) -> Unit
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        options.forEachIndexed { index, option ->
+            val button = smallButton(option.second) { onSelect(option.first) }
+            if (selected == option.first) {
+                button.setTextColor(Color.rgb(5, 24, 26))
+                button.background = rounded(UI_ACCENT_DEEP, UI_ACCENT_STROKE, 13)
+            }
+            row.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (index > 0) leftMargin = dp(4)
+            })
+        }
+        page.addView(row)
+    }
+
+    private fun matchesFindingRisk(score: Int, knownHashMatch: Boolean): Boolean {
+        return when (findingRiskFilter) {
+            "high" -> knownHashMatch || score >= 8
+            "medium" -> !knownHashMatch && score in 4..7
+            "low" -> !knownHashMatch && score in 1..3
+            else -> true
+        }
+    }
+
+    private fun matchesFindingStatus(status: FindingReviewStatus): Boolean {
+        return when (findingStatusFilter) {
+            "new" -> status == FindingReviewStatus.NEW
+            "reviewed" -> status == FindingReviewStatus.REVIEWED
+            "ignored" -> status == FindingReviewStatus.IGNORED
+            else -> true
+        }
+    }
+
+    private fun appFindingReviewKey(finding: AppFinding): String {
+        val categories = ThreatReasonExplainer.categories(finding.reasons).sorted().joinToString("|")
+        return FindingReviewStore.keyFor(
+            FindingReviewType.APP,
+            (finding.packageName.ifBlank { finding.label }) + "|" + categories
+        )
+    }
+
+    private fun fileFindingReviewKey(report: FileReport): String =
+        FindingReviewStore.keyFor(
+            FindingReviewType.FILE,
+            report.sha256.lowercase(Locale.ROOT) + "|" + report.detectedType
+        )
+
+    private fun addFindingReviewControls(
+        parent: LinearLayout,
+        key: String,
+        type: FindingReviewType,
+        discoveredAt: Long
+    ) {
+        val state = findingReviewStore.register(key, type, discoveredAt)
+        val label = when (state.status) {
+            FindingReviewStatus.NEW -> "Новый сигнал"
+            FindingReviewStatus.REVIEWED -> "Просмотрено"
+            FindingReviewStatus.IGNORED -> "Игнорируется · можно вернуть"
+        }
+        parent.addView(text("Статус: $label · обнаружено ${formatDate(state.firstSeenAt)}", 10f, UI_MUTED))
+        parent.addView(space(6))
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun addAction(label: String, next: FindingReviewStatus) {
+            val button = smallButton(label) { updateFindingReviewStatus(key, type, next) }
+            row.addView(button, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (row.childCount > 0) leftMargin = dp(5)
+            })
+        }
+        when (state.status) {
+            FindingReviewStatus.NEW -> {
+                addAction("Просмотрено", FindingReviewStatus.REVIEWED)
+                addAction("Игнорировать", FindingReviewStatus.IGNORED)
+            }
+            FindingReviewStatus.REVIEWED -> {
+                addAction("Сбросить отметку", FindingReviewStatus.NEW)
+                addAction("Игнорировать", FindingReviewStatus.IGNORED)
+            }
+            FindingReviewStatus.IGNORED -> {
+                addAction("Вернуть", FindingReviewStatus.NEW)
+                addAction("Просмотрено", FindingReviewStatus.REVIEWED)
+            }
+        }
+        parent.addView(row, fullWidth())
+    }
+
+    private fun updateFindingReviewStatus(
+        key: String,
+        type: FindingReviewType,
+        status: FindingReviewStatus
+    ) {
+        try {
+            findingReviewStore.setStatus(key, type, status, System.currentTimeMillis())
+            showTab(currentTab)
+        } catch (error: Exception) {
+            AlertDialog.Builder(this)
+                .setTitle("Не удалось сохранить отметку")
+                .setMessage(error.message ?: "Локальный журнал недоступен.")
+                .setPositiveButton("ОК", null)
+                .show()
+        }
+    }
+
+    private fun recheckInstalledFinding(finding: AppFinding) {
+        if (isBusy) return
+        setBusy(true)
+        thread(name = "shield-recheck-app") {
+            try {
+                val flags = PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES
+                val info = packageManager.getPackageInfo(finding.packageName, flags)
+                val app = packageManager.getApplicationInfo(finding.packageName, 0)
+                val apk = app.sourceDir?.let { File(it) }
+                val known = if (
+                    apk != null &&
+                    apk.isFile &&
+                    apk.length() in 1L..MAX_INSTALLED_APK_HASH_BYTES &&
+                    threatIntelStore.indicatorCount() > 0
+                ) threatIntelStore.findIndicator(apk) else null
+                val updated = evaluateInstalledApp(info, app, known)
+                runOnUiThread {
+                    appFindings = (
+                        appFindings.filterNot { it.packageName == finding.packageName } +
+                            listOfNotNull(updated)
+                        ).sortedByDescending { it.score }
+                    persistInstalledFindingsSnapshot(appFindings)
+                    scanHistoryStore.record(
+                        source = "Отдельное приложение",
+                        status = "Перепроверено",
+                        checkedCount = 1,
+                        findingCount = if (updated == null) 0 else 1,
+                        reasons = updated?.reasons ?: emptyList()
+                    )
+                    setBusy(false)
+                    showTab(currentTab)
+                    AlertDialog.Builder(this)
+                        .setTitle("Повторная проверка завершена")
+                        .setMessage(
+                            if (updated == null) "Прежние сигналы больше не выявлены текущими локальными правилами."
+                            else "Сигналы обновлены по текущим данным приложения и локальному кэшу SHA-256. Это не является гарантией безопасности."
+                        )
+                        .setPositiveButton("ОК", null)
+                        .show()
+                }
+            } catch (_: PackageManager.NameNotFoundException) {
+                runOnUiThread {
+                    appFindings = appFindings.filterNot { it.packageName == finding.packageName }
+                    persistInstalledFindingsSnapshot(appFindings)
+                    scanHistoryStore.record(
+                        source = "Отдельное приложение",
+                        status = "Не установлено",
+                        checkedCount = 0,
+                        findingCount = 0,
+                        reasons = emptyList()
+                    )
+                    setBusy(false)
+                    showTab(currentTab)
+                    AlertDialog.Builder(this)
+                        .setMessage("Приложение больше не установлено. Его сигнал убран из текущих результатов.")
+                        .setPositiveButton("ОК", null)
+                        .show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    setBusy(false)
+                    showTab(currentTab)
+                    AlertDialog.Builder(this)
+                        .setTitle("Не удалось перепроверить приложение")
+                        .setMessage(error.message ?: "Повторная локальная проверка завершилась ошибкой.")
+                        .setPositiveButton("ОК", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun recheckPendingFile() {
+        if (isBusy) return
+        val source = pendingSelectedFile
+        val report = lastFileReport
+        if (source == null || !source.isFile || report == null) {
+            AlertDialog.Builder(this)
+                .setMessage("Временная копия выбранного файла уже недоступна. Выбери файл заново.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+        setBusy(true)
+        thread(name = "shield-recheck-file-hash") {
+            try {
+                val currentHash = sha256(source)
+                val known = threatIntelStore.findIndicator(currentHash)
+                val reasons = report.reasons.filterNot {
+                    it.startsWith("SHA-256 найден в локальной базе MalwareBazaar:")
+                }.toMutableList()
+                if (known != null) {
+                    val family = known.signature.ifBlank { "семейство не указано" }
+                    reasons.add("SHA-256 найден в локальной базе MalwareBazaar: $family")
+                }
+                val score = if (known != null) 100 else report.scoreWithoutHash
+                val risk = when {
+                    known != null || score >= 8 -> "Высокий индикатор"
+                    score >= 4 -> "Повышенное внимание"
+                    score >= 1 -> "Низкий индикатор"
+                    else -> "Явных индикаторов не найдено"
+                }
+                runOnUiThread {
+                    lastFileReport = report.copy(
+                        sha256 = currentHash,
+                        reasons = reasons,
+                        score = score,
+                        risk = risk,
+                        knownHashMatch = known != null
+                    )
+                    lastFileScanTime = System.currentTimeMillis()
+                    scanHistoryStore.record(
+                        source = "Хеш выбранного файла",
+                        status = "Перепроверено",
+                        checkedCount = 1,
+                        findingCount = if (score > 0) 1 else 0,
+                        reasons = reasons
+                    )
+                    setBusy(false)
+                    showTab(currentTab)
+                    AlertDialog.Builder(this)
+                        .setTitle("Хеш перепроверен")
+                        .setMessage("SHA-256 пересчитан и сверён с текущим локальным кэшем. Файл и его содержимое не отправлялись в сеть; эвристический разбор манифеста APK повторно не выполнялся.")
+                        .setPositiveButton("ОК", null)
+                        .show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    setBusy(false)
+                    showTab(currentTab)
+                    AlertDialog.Builder(this)
+                        .setTitle("Не удалось перепроверить файл")
+                        .setMessage(error.message ?: "Не удалось пересчитать SHA-256.")
+                        .setPositiveButton("ОК", null)
+                        .show()
+                }
+            }
+        }
+    }
+
     private fun appFindingCard(finding: AppFinding): LinearLayout {
         val box = card()
         val positive = finding.score < 4
@@ -1862,6 +2212,12 @@ class MainActivity : Activity() {
         box.addView(space(6))
         box.addView(text(finding.label, 14f, UI_TEXT, true))
         box.addView(text(finding.packageName, 10f, UI_MUTED))
+        addFindingReviewControls(
+            box,
+            appFindingReviewKey(finding),
+            FindingReviewType.APP,
+            displayedInstalledScanTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+        )
         box.addView(space(4))
         box.addView(text("Это эвристический сигнал по разрешениям и компонентам, а не подтверждённое обнаружение вируса. Проверь издателя и источник приложения.", 10f, UI_MUTED))
         finding.reasons.take(3).forEach { reason ->
@@ -1869,6 +2225,8 @@ class MainActivity : Activity() {
             addFindingExplanation(box, reason)
         }
         box.addView(space(8))
+        box.addView(smallButton("Перепроверить приложение") { recheckInstalledFinding(finding) }, fullWidth())
+        box.addView(space(5))
         box.addView(smallButton("Настройки приложения") {
             try {
                 startActivity(Intent(
@@ -2151,8 +2509,7 @@ class MainActivity : Activity() {
         displayedInstalledScanTime = lastScan
     }
 
-    private fun persistInstalledScanResults(findings: List<AppFinding>, checked: Int) {
-        val scannedAt = System.currentTimeMillis()
+    private fun persistInstalledFindingsSnapshot(findings: List<AppFinding>) {
         val findingsJson = JSONArray()
         findings.take(30).forEach { finding ->
             findingsJson.put(JSONObject().apply {
@@ -2163,15 +2520,22 @@ class MainActivity : Activity() {
             })
         }
         preferences.edit()
-            .putLong(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SCAN, scannedAt)
-            .putInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED, checked)
             .putInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS, findings.size)
             .putString(
                 ScheduledSecurityScanWorker.KEY_AUTO_LAST_SUMMARY,
-                "Проверено: $checked · риск-сигналов: ${findings.size}"
+                "Риск-сигналов в сохранённых результатах: ${findings.size}"
             )
             .putString(ScheduledSecurityScanWorker.KEY_AUTO_FINDINGS_JSON, findingsJson.toString())
             .apply()
+    }
+
+    private fun persistInstalledScanResults(findings: List<AppFinding>, checked: Int) {
+        val scannedAt = System.currentTimeMillis()
+        preferences.edit()
+            .putLong(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SCAN, scannedAt)
+            .putInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED, checked)
+            .apply()
+        persistInstalledFindingsSnapshot(findings)
         displayedInstalledScanTime = scannedAt
     }
 
@@ -3862,6 +4226,7 @@ class MainActivity : Activity() {
                         if (mlPrediction.aboveThreshold) score = maxOf(score, 8)
                     }
 
+                    val scoreWithoutHash = score
                     val knownHashMatch = knownIndicator != null
                     if (knownHashMatch) {
                         val family = knownIndicator?.signature?.ifBlank { "семейство не указано" } ?: "семейство не указано"
@@ -3889,12 +4254,14 @@ class MainActivity : Activity() {
                         knownHashMatch = knownHashMatch,
                         detectedType = "Android APK",
                         sizeBytes = size,
-                        isApk = true
+                        isApk = true,
+                        scoreWithoutHash = scoreWithoutHash
                     )
                 } else {
                     val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
                     val executable = detectedType.contains("исполняемый", ignoreCase = true) ||
                         extension in setOf("exe", "dll", "so", "dex", "jar", "sh", "bat", "cmd", "ps1", "vbs", "js")
+                    val scoreWithoutHash = if (executable) 1 else 0
                     val knownHashMatch = knownIndicator != null
                     val reasons = mutableListOf<String>()
                     if (executable) {
@@ -3918,7 +4285,8 @@ class MainActivity : Activity() {
                         knownHashMatch = knownHashMatch,
                         detectedType = detectedType,
                         sizeBytes = size,
-                        isApk = false
+                        isApk = false,
+                        scoreWithoutHash = scoreWithoutHash
                     )
                 }
 
@@ -3928,6 +4296,7 @@ class MainActivity : Activity() {
                     pendingSelectedFileName = fileName
                     stagingForCleanup = null
                     lastFileReport = report
+                    lastFileScanTime = System.currentTimeMillis()
                     scanHistoryStore.record(
                         source = "Выбранный файл",
                         status = "Завершено",
@@ -4054,6 +4423,14 @@ class MainActivity : Activity() {
             box.addView(space(4))
             box.addView(text("${report.packageName} · ${report.version}", 10.5f, UI_MUTED))
         }
+        if (report.score > 0) {
+            addFindingReviewControls(
+                box,
+                fileFindingReviewKey(report),
+                FindingReviewType.FILE,
+                lastFileScanTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+            )
+        }
         if (report.reasons.isNotEmpty()) {
             box.addView(space(9))
             box.addView(text("ЧТО НАЙДЕНО", 9f, tone, true))
@@ -4068,6 +4445,10 @@ class MainActivity : Activity() {
         box.addView(space(9))
         box.addView(text("SHA-256", 9f, UI_MUTED, true))
         box.addView(text(report.sha256, 9.5f, UI_TEXT))
+        if (pendingSelectedFile?.isFile == true) {
+            box.addView(space(8))
+            box.addView(smallButton("Перепроверить SHA-256") { recheckPendingFile() }, fullWidth())
+        }
         if (canQuarantine) {
             box.addView(space(10))
             box.addView(actionButton("В карантин", false) { quarantinePendingFile() }, fullWidth())
@@ -4456,7 +4837,8 @@ class MainActivity : Activity() {
         val knownHashMatch: Boolean,
         val detectedType: String,
         val sizeBytes: Long,
-        val isApk: Boolean
+        val isApk: Boolean,
+        val scoreWithoutHash: Int = score
     )
 
     private data class QuarantineEntry(
@@ -4493,7 +4875,7 @@ class MainActivity : Activity() {
     private val UI_WARNING_STROKE = Color.rgb(129, 82, 45)
 
     companion object {
-        private const val APP_VERSION = "1.33"
+        private const val APP_VERSION = "1.34"
         private const val TAB_HOME = "home"
         private const val TAB_SCANNER = "scanner"
         private const val TAB_INTELLIGENCE = "intelligence"
