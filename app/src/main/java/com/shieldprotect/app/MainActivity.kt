@@ -70,6 +70,7 @@ class MainActivity : Activity() {
     private var pinVerificationInProgress = false
     private val secureVault by lazy { SecureVault(noBackupFilesDir) }
     private val personalProtectionProfileStore by lazy { PersonalProtectionProfileStore(noBackupFilesDir) }
+    private val threatIntelStore by lazy { ThreatIntelStore(noBackupFilesDir) }
 
     private var appFindings: List<AppFinding> = emptyList()
     private var checkedAppCount = 0
@@ -105,13 +106,6 @@ class MainActivity : Activity() {
         "com.sec.android.app.samsungapps",
         "com.amazon.venezia"
     )
-
-    /*
-     * Intentionally empty: there is no verified, maintained malware hash feed
-     * bundled with this offline build. Never claim a clean result from this set.
-     * Hash matches become useful once verified indicators are added.
-     */
-    private val knownMaliciousSha256 = emptySet<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1031,10 +1025,57 @@ class MainActivity : Activity() {
         page.addView(modelCard)
 
         val signatures = card()
-        signatures.addView(text("БАЗА SHA-256", 10f, UI_ACCENT, true))
+        val indicatorCount = try { threatIntelStore.indicatorCount() } catch (_: Exception) { 0 }
+        val lastThreatUpdate = try { threatIntelStore.lastUpdatedAt() } catch (_: Exception) { 0L }
+        val hasThreatIntelKey = threatIntelStore.hasApiKey()
+        signatures.addView(text("БАЗА ИЗВЕСТНЫХ УГРОЗ · SHA-256", 10f, UI_ACCENT, true))
         signatures.addView(space(6))
-        signatures.addView(text("0 проверенных сигнатур", 15f, UI_TEXT, true))
-        signatures.addView(text("База хешей пока не подключена.", 10.5f, UI_MUTED))
+        signatures.addView(text("$indicatorCount индикаторов в локальном кэше", 15f, UI_TEXT, true))
+        signatures.addView(space(4))
+        signatures.addView(text(
+            if (lastThreatUpdate > 0L) "Последнее обновление: ${formatDate(lastThreatUpdate)}"
+            else "База ещё не обновлялась.",
+            10.5f, UI_MUTED
+        ))
+        signatures.addView(space(5))
+        signatures.addView(text(
+            if (hasThreatIntelKey) "API-ключ сохранён в зашифрованном виде на устройстве."
+            else "Добавь собственный API-ключ MalwareBazaar, чтобы получать свежие индикаторы.",
+            10.5f, UI_MUTED
+        ))
+        signatures.addView(space(4))
+        signatures.addView(text(
+            "Скачиваются только публичные SHA-256 и названия семейств. APK, содержимое файлов и проверяемые хеши с устройства не отправляются.",
+            10f, UI_MUTED
+        ))
+        signatures.addView(space(9))
+        signatures.addView(actionButton(
+            if (hasThreatIntelKey) "Обновить базу за последние 7 дней" else "Добавить API-ключ",
+            true
+        ) {
+            if (hasThreatIntelKey) syncThreatIntelDatabase() else showThreatIntelApiKeyDialog()
+        }, fullWidth())
+        if (hasThreatIntelKey) {
+            signatures.addView(space(6))
+            signatures.addView(smallButton("Заменить API-ключ") { showThreatIntelApiKeyDialog() }, fullWidth())
+            signatures.addView(space(5))
+            signatures.addView(smallButton("Удалить API-ключ") {
+                AlertDialog.Builder(this)
+                    .setTitle("Удалить API-ключ?")
+                    .setMessage("Ключ будет удалён с устройства. Уже скачанные индикаторы останутся в локальной базе.")
+                    .setNegativeButton("Отмена", null)
+                    .setPositiveButton("Удалить") { _, _ ->
+                        try {
+                            threatIntelStore.clearApiKey()
+                            saveHistory("Threat Intelligence", "Удаление API-ключа", "Выполнено", "Локальные индикаторы сохранены.")
+                            showTab(TAB_INTELLIGENCE)
+                        } catch (error: Exception) {
+                            showThreatIntelError(error)
+                        }
+                    }
+                    .show()
+            }, fullWidth())
+        }
         page.addView(signatures)
 
         page.addView(space(8))
@@ -1042,6 +1083,95 @@ class MainActivity : Activity() {
         if (appFindings.isEmpty()) {
             emptyState(page, "✧", "Нет результатов", "Запусти сканирование приложений.")
         } else appFindings.forEach { page.addView(appFindingCard(it)) }
+    }
+
+
+    private fun showThreatIntelApiKeyDialog() {
+        val input = EditText(this).apply {
+            hint = "API-ключ MalwareBazaar"
+            textSize = 15f
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            privateImeOptions = "noPersonalizedLearning"
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            maxLines = 1
+            setSingleLine(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(UI_BACKGROUND, UI_BORDER, 13)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(5), dp(18), dp(5))
+            addView(text(
+                "Ключ используется только для запроса списка недавних обнаружений MalwareBazaar. Он хранится зашифрованным через Android Keystore. Не отправляй его в чат и не добавляй в исходный код.",
+                11f, UI_MUTED
+            ))
+            addView(space(10))
+            addView(input, fullWidth())
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ключ Threat Intelligence")
+            .setView(content)
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Сохранить") { _, _ ->
+                try {
+                    threatIntelStore.saveApiKey(input.text?.toString().orEmpty())
+                    saveHistory("Threat Intelligence", "Сохранение API-ключа", "Выполнено", "Ключ сохранён локально в зашифрованном виде.")
+                    showTab(TAB_INTELLIGENCE)
+                } catch (error: Exception) {
+                    showThreatIntelError(error)
+                }
+            }
+            .show()
+    }
+
+    private fun syncThreatIntelDatabase() {
+        if (isBusy) return
+        if (!threatIntelStore.hasApiKey()) {
+            showThreatIntelApiKeyDialog()
+            return
+        }
+        setBusy(true)
+        thread(name = "shield-threat-intel-sync") {
+            try {
+                val result = threatIntelStore.syncRecentDetections(168)
+                runOnUiThread {
+                    setBusy(false)
+                    saveHistory(
+                        "Threat Intelligence",
+                        "Обновление MalwareBazaar",
+                        "Получено: ${result.received} · новых: ${result.added}",
+                        "Локальная база: ${result.totalStored} SHA-256. Файлы с устройства не отправлялись."
+                    )
+                    AlertDialog.Builder(this)
+                        .setTitle("База угроз обновлена")
+                        .setMessage(
+                            "Получено индикаторов: ${result.received}\n" +
+                                "Новых индикаторов: ${result.added}\n" +
+                                "Всего локально: ${result.totalStored}\n\n" +
+                                "Теперь локальные проверки выбранных файлов и APK в доступной общей памяти смогут сверять SHA-256 с этой базой."
+                        )
+                        .setPositiveButton("ОК") { _, _ -> showTab(TAB_INTELLIGENCE) }
+                        .show()
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    setBusy(false)
+                    showThreatIntelError(error)
+                    showTab(TAB_INTELLIGENCE)
+                }
+            }
+        }
+        showTab(TAB_INTELLIGENCE)
+    }
+
+    private fun showThreatIntelError(error: Exception) {
+        AlertDialog.Builder(this)
+            .setTitle("Threat Intelligence недоступен")
+            .setMessage(error.message ?: "Не удалось сохранить ключ или обновить базу.")
+            .setPositiveButton("ОК", null)
+            .show()
     }
 
     private fun buildPersonalAntiDox(page: LinearLayout) {
@@ -3199,6 +3329,7 @@ class MainActivity : Activity() {
                 val fileName = queryDisplayName(uri)
                 val size = tempFile.length()
                 val hash = sha256(tempFile)
+                val knownIndicator = threatIntelStore.findIndicator(hash)
                 val detectedType = detectFileType(tempFile, fileName)
                 val flags = PackageManager.GET_PERMISSIONS or
                     PackageManager.GET_SERVICES or
@@ -3294,9 +3425,10 @@ class MainActivity : Activity() {
                         if (mlPrediction.aboveThreshold) score = maxOf(score, 8)
                     }
 
-                    val knownHashMatch = hash.uppercase(Locale.ROOT) in knownMaliciousSha256
+                    val knownHashMatch = knownIndicator != null
                     if (knownHashMatch) {
-                        reasons.add("SHA-256 совпал с локальным списком известных вредоносных файлов")
+                        val family = knownIndicator?.signature?.ifBlank { "семейство не указано" } ?: "семейство не указано"
+                        reasons.add("SHA-256 найден в локальной базе MalwareBazaar: $family")
                         score = 100
                     }
 
@@ -3326,12 +3458,15 @@ class MainActivity : Activity() {
                     val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
                     val executable = detectedType.contains("исполняемый", ignoreCase = true) ||
                         extension in setOf("exe", "dll", "so", "dex", "jar", "sh", "bat", "cmd", "ps1", "vbs", "js")
-                    val knownHashMatch = hash.uppercase(Locale.ROOT) in knownMaliciousSha256
+                    val knownHashMatch = knownIndicator != null
                     val reasons = mutableListOf<String>()
                     if (executable) {
                         reasons.add("Файл имеет исполняемый или сценарный формат. Сам по себе этот формат не означает заражение.")
                     }
-                    if (knownHashMatch) reasons.add("SHA-256 совпал с локальным списком известных вредоносных файлов")
+                    if (knownHashMatch) {
+                        val family = knownIndicator?.signature?.ifBlank { "семейство не указано" } ?: "семейство не указано"
+                        reasons.add("SHA-256 найден в локальной базе MalwareBazaar: $family")
+                    }
                     report = FileReport(
                         label = fileName,
                         fileName = fileName,
