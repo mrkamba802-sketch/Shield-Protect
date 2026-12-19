@@ -53,7 +53,6 @@ import androidx.lifecycle.Observer
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
-import java.util.concurrent.TimeUnit
 
 
 class MainActivity : Activity() {
@@ -84,8 +83,8 @@ class MainActivity : Activity() {
     private val scanHistoryStore by lazy { ScanHistoryStore(this) }
     private var threatIntelSyncRunning = false
 
-    private var fullScanObserver: Observer<WorkInfo>? = null
-    private var fullScanLiveData: LiveData<WorkInfo>? = null
+    private var fullScanObserver: Observer<WorkInfo?>? = null
+    private var fullScanLiveData: LiveData<WorkInfo?>? = null
     private var observedFullScanId: UUID? = null
     private var fullScanRunning = false
     private var fullScanPercent = 0
@@ -2951,7 +2950,7 @@ class MainActivity : Activity() {
         clearFullScanObserver()
         observedFullScanId = id
         val liveData = WorkManager.getInstance(applicationContext).getWorkInfoByIdLiveData(id)
-        val observer = Observer<WorkInfo> { info ->
+        val observer = Observer<WorkInfo?> { info ->
             if (info == null) return@Observer
             val progress = info.progress
             fullScanPercent = progress.getInt(FullDeviceScanWorker.KEY_PROGRESS_PERCENT, fullScanPercent)
