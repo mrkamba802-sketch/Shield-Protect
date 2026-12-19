@@ -18,7 +18,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.net.ssl.HttpsURLConnection
 
-internal data class ThreatIntelIndicator(
+data class ThreatIntelIndicator(
     val sha256: String,
     val signature: String,
     val firstSeen: String
