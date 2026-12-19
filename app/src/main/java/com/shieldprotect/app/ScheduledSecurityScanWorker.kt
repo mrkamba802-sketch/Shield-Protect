@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -27,6 +28,8 @@ class ScheduledSecurityScanWorker(
                 Context.MODE_PRIVATE
             )
             val apps = packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+            val threatIntelStore = ThreatIntelStore(applicationContext)
+            val hasThreatIntelIndicators = threatIntelStore.indicatorCount() > 0
             val findings = mutableListOf<ThreatFinding>()
             var checked = 0
 
@@ -43,11 +46,20 @@ class ScheduledSecurityScanWorker(
                     continue
                 }
 
+                val installedApk = app.sourceDir?.let { File(it) }
+                val knownThreat = if (
+                    hasThreatIntelIndicators &&
+                    installedApk != null &&
+                    installedApk.isFile &&
+                    installedApk.length() in 1L..MAX_INSTALLED_APK_HASH_BYTES
+                ) threatIntelStore.findIndicator(installedApk) else null
+
                 ThreatEngine.assessInstalledApp(
                     packageManager,
                     app,
                     info,
-                    PermissionMlModel.get(applicationContext)
+                    PermissionMlModel.get(applicationContext),
+                    knownThreat
                 )?.let {
                     findings.add(it)
                 }
@@ -148,6 +160,7 @@ class ScheduledSecurityScanWorker(
     }
 
     companion object {
+        private const val MAX_INSTALLED_APK_HASH_BYTES = 64L * 1024L * 1024L
         const val PREFS_NAME = "shield_local_data"
         const val KEY_AUTO_LAST_SCAN = "auto_scan_last"
         const val KEY_AUTO_LAST_CHECKED = "auto_scan_checked"
