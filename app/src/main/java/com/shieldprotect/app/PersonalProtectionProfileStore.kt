@@ -39,6 +39,8 @@ internal class PersonalProtectionProfileStore(
         "profile_links"
     )
 
+    fun hasStoredProfile(): Boolean = profileFile.isFile
+
     @Synchronized
     fun load(): Map<String, String> {
         if (!profileFile.exists()) return emptyMap()

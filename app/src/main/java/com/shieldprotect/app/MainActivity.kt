@@ -273,13 +273,14 @@ class MainActivity : Activity() {
             TAB_HISTORY -> buildHistory(page)
             TAB_DEVICE -> buildDeviceSecurity(page)
             TAB_ANTIDOX -> buildPersonalAntiDox(page)
+            TAB_PRIVACY_CENTER -> buildPrivacyCenter(page)
             TAB_MORE -> buildMore(page)
         }
         updateNavigation()
     }
 
     private fun navigationDestination(tab: String): String = when (tab) {
-        TAB_HISTORY, TAB_DEVICE, TAB_CONSOLE, TAB_VAULT, TAB_ANTIDOX, TAB_MORE -> TAB_MORE
+        TAB_HISTORY, TAB_DEVICE, TAB_CONSOLE, TAB_VAULT, TAB_ANTIDOX, TAB_PRIVACY_CENTER, TAB_MORE -> TAB_MORE
         else -> tab
     }
 
@@ -1129,6 +1130,18 @@ class MainActivity : Activity() {
 
     private fun syncThreatIntelDatabase() {
         if (isBusy) return
+        val networkEnabled = preferences.getBoolean(
+            ThreatIntelNetworkPolicy.PREFERENCE_KEY,
+            ThreatIntelNetworkPolicy.DEFAULT_ENABLED
+        )
+        if (!ThreatIntelNetworkPolicy.canStartManualSync(networkEnabled)) {
+            AlertDialog.Builder(this)
+                .setTitle("Сетевые обновления выключены")
+                .setMessage("Открой «Ещё» → «Центр приватности» и разреши ручные HTTPS-запросы, чтобы обновить локальную базу угроз.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
         if (!threatIntelStore.hasApiKey()) {
             showThreatIntelApiKeyDialog()
             return
@@ -1422,6 +1435,7 @@ class MainActivity : Activity() {
         sectionHeading(page, "Защита", "")
         addQuickAction(page, "⌘", "Device Guard", "Состояние телефона") { showTab(TAB_DEVICE) }
         addQuickAction(page, "◷", "История", "Все события") { showTab(TAB_HISTORY) }
+        addQuickAction(page, "◈", "Центр приватности", "Данные на устройстве и сетевые запросы") { showTab(TAB_PRIVACY_CENTER) }
         addQuickAction(page, "⌘", "Консоль защиты", "Приватность и блокировка") { showTab(TAB_CONSOLE) }
         addQuickAction(page, "✧", "ANTI-DOX PROFILE", "Твои данные · зашифровано локально") { showTab(TAB_ANTIDOX) }
         addQuickAction(page, "▤", "Личное хранилище", "Зашифрованные файлы") { showTab(TAB_VAULT) }
@@ -1439,6 +1453,230 @@ class MainActivity : Activity() {
         }, fullWidth())
         page.addView(space(8))
         page.addView(text("Shield Protect $APP_VERSION", 10f, UI_MUTED))
+    }
+
+    private fun buildPrivacyCenter(page: LinearLayout) {
+        buildHeader(page, "Центр приватности")
+        page.addView(space(7))
+        page.addView(text(
+            "Управляй тем, какие локальные сведения хранит Shield Protect, и разрешай или запрещай ручные сетевые обновления.",
+            11.5f, UI_MUTED
+        ))
+
+        page.addView(space(12))
+        sectionHeading(page, "Сетевые обращения", "")
+        val networkCard = card()
+        networkCard.addView(text("ОБНОВЛЕНИЕ БАЗЫ УГРОЗ", 10f, UI_ACCENT, true))
+        networkCard.addView(space(5))
+        val networkEnabled = preferences.getBoolean(
+            ThreatIntelNetworkPolicy.PREFERENCE_KEY,
+            ThreatIntelNetworkPolicy.DEFAULT_ENABLED
+        )
+        val networkStatus = text(
+            if (networkEnabled) "Разрешено ручное обновление MalwareBazaar." else "Сетевые обновления отключены в Shield Protect.",
+            10.5f, UI_MUTED
+        )
+        val networkSwitch = Switch(this).apply {
+            text = "Разрешить ручные HTTPS-запросы"
+            textSize = 12f
+            setTextColor(UI_TEXT)
+            isChecked = networkEnabled
+        }
+        networkSwitch.setOnCheckedChangeListener { _, enabled ->
+            preferences.edit()
+                .putBoolean(ThreatIntelNetworkPolicy.PREFERENCE_KEY, enabled)
+                .apply()
+            networkStatus.text = if (enabled) {
+                "Разрешено ручное обновление MalwareBazaar."
+            } else {
+                "Сетевые обновления отключены. Новые запросы не будут запускаться."
+            }
+        }
+        networkCard.addView(networkSwitch, fullWidth())
+        networkCard.addView(space(4))
+        networkCard.addView(networkStatus)
+        networkCard.addView(space(8))
+        networkCard.addView(text(
+            "Переключатель управляет только будущими запросами к базе угроз. Обновление запускается вручную на экране «Анализ»; фоновой синхронизации нет. Уже начавшийся запрос может завершиться.",
+            10f, UI_MUTED
+        ))
+        page.addView(networkCard)
+
+        page.addView(space(8))
+        val trafficCard = card()
+        addPrivacyDataRow(trafficCard, "Сервер", ThreatIntelNetworkPolicy.API_HOST)
+        addPrivacyDataRow(trafficCard, "Транспорт", "HTTPS · POST")
+        addPrivacyDataRow(
+            trafficCard,
+            "Отправляется",
+            "Auth-Key MalwareBazaar и параметры запроса recent_detections / 168 часов."
+        )
+        addPrivacyDataRow(
+            trafficCard,
+            "Не отправляется этим запросом",
+            "APK и другие файлы, их содержимое, имена файлов, проверяемые локальные SHA-256 и ID устройства."
+        )
+        addPrivacyDataRow(
+            trafficCard,
+            "Защита соединения",
+            "В манифесте запрещён cleartext-трафик. Проверенный сетевой модуль использует HTTPS."
+        )
+        page.addView(trafficCard)
+
+        page.addView(space(14))
+        sectionHeading(page, "Локально сохранённые данные", "")
+        val profilePresent = try { personalProtectionProfileStore.hasStoredProfile() } catch (_: Exception) { false }
+        val intelKeyPresent = try { threatIntelStore.hasApiKey() } catch (_: Exception) { false }
+        val intelCount = try { threatIntelStore.indicatorCount().toString() } catch (_: Exception) { "недоступна" }
+        val scanCount = try { scanHistoryStore.entries().size } catch (_: Exception) { 0 }
+        val eventCount = try { historyEntries().size } catch (_: Exception) { 0 }
+        val dataCard = card()
+        addPrivacyDataRow(
+            dataCard,
+            "Anti-Dox профиль",
+            if (profilePresent) "Зашифрованный файл есть на устройстве." else "Личный профиль не сохранён."
+        )
+        addPrivacyDataRow(
+            dataCard,
+            "Threat Intelligence",
+            "${if (intelKeyPresent) "API-ключ сохранён" else "API-ключ не сохранён"} · индикаторов: $intelCount."
+        )
+        addPrivacyDataRow(dataCard, "История сканирований", "$scanCount записей.")
+        addPrivacyDataRow(dataCard, "Журнал событий", "$eventCount записей.")
+        addPrivacyDataRow(
+            dataCard,
+            "Хранилище и карантин",
+            "Зашифрованные файлы и карантин управляются отдельно и этим экраном не удаляются."
+        )
+        page.addView(dataCard)
+
+        page.addView(space(12))
+        sectionHeading(page, "Удаление данных", "выбирай отдельно")
+        page.addView(actionButton("Очистить историю и результаты сканирования", false) {
+            confirmClearScanData()
+        }, fullWidth())
+        page.addView(space(6))
+        page.addView(actionButton("Удалить личный Anti-Dox профиль", false) {
+            confirmClearPersonalProfile()
+        }, fullWidth())
+        page.addView(space(6))
+        page.addView(actionButton("Удалить API-ключ и базу угроз", false) {
+            confirmClearThreatIntel()
+        }, fullWidth())
+        page.addView(space(9))
+        page.addView(text(
+            "Удаление профиля, ключа или истории необратимо. Исходные файлы на устройстве, зашифрованное личное хранилище, карантин и настройки мониторинга не затрагиваются.",
+            10f, UI_MUTED
+        ))
+    }
+
+    private fun addPrivacyDataRow(parent: LinearLayout, label: String, value: String) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(5), 0, dp(5))
+        }
+        row.addView(text(label.uppercase(Locale.getDefault()), 9f, UI_ACCENT, true))
+        row.addView(space(2))
+        row.addView(text(value, 10.5f, UI_TEXT))
+        parent.addView(row, fullWidth())
+    }
+
+    private fun confirmClearScanData() {
+        AlertDialog.Builder(this)
+            .setTitle("Очистить историю проверок?")
+            .setMessage(
+                "Будут удалены история сканирований, общий журнал событий, сохранённые результаты последних проверок и временная копия выбранного файла внутри приложения. Исходные файлы не удаляются. Личный профиль, API-ключ, карантин и защищённое хранилище останутся."
+            )
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Очистить") { _, _ ->
+                preferences.edit()
+                    .remove(KEY_HISTORY)
+                    .remove(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SCAN)
+                    .remove(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED)
+                    .remove(ScheduledSecurityScanWorker.KEY_AUTO_LAST_FINDINGS)
+                    .remove(ScheduledSecurityScanWorker.KEY_AUTO_LAST_SUMMARY)
+                    .remove(ScheduledSecurityScanWorker.KEY_AUTO_FINDINGS_JSON)
+                    .remove(ScheduledSecurityScanWorker.KEY_AUTO_NOTIFIED)
+                    .remove(SharedStorageScanWorker.KEY_LAST_SCAN)
+                    .remove(SharedStorageScanWorker.KEY_LAST_SUMMARY)
+                    .remove(SharedStorageScanWorker.KEY_LAST_APKS)
+                    .remove(SharedStorageScanWorker.KEY_LAST_FINDINGS)
+                    .remove(SharedStorageScanWorker.KEY_LAST_FINDINGS_JSON)
+                    .remove(SharedStorageScanWorker.KEY_NOTIFIED)
+                    .apply()
+                scanHistoryStore.clear()
+                pendingSelectedFile?.delete()
+                pendingSelectedFile = null
+                pendingSelectedFileName = "selected-file"
+                lastFileReport = null
+                appFindings = emptyList()
+                checkedAppCount = 0
+                displayedInstalledScanTime = 0L
+                showTab(TAB_PRIVACY_CENTER)
+                AlertDialog.Builder(this)
+                    .setMessage("История и сохранённые результаты сканирования очищены.")
+                    .setPositiveButton("ОК", null)
+                    .show()
+            }
+            .show()
+    }
+
+    private fun confirmClearPersonalProfile() {
+        if (!personalProtectionProfileStore.hasStoredProfile()) {
+            AlertDialog.Builder(this)
+                .setMessage("Личный Anti-Dox профиль уже пуст.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Удалить Anti-Dox профиль?")
+            .setMessage(
+                "Зашифрованный файл профиля и соответствующий ключ Android Keystore будут удалены. Восстановить значения после удаления нельзя."
+            )
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Удалить") { _, _ ->
+                try {
+                    personalProtectionProfileStore.deleteAll()
+                    showTab(TAB_PRIVACY_CENTER)
+                    AlertDialog.Builder(this)
+                        .setMessage("Личный профиль и его ключ удалены.")
+                        .setPositiveButton("ОК", null)
+                        .show()
+                } catch (error: Exception) {
+                    showAntiDoxStorageError(error)
+                }
+            }
+            .show()
+    }
+
+    private fun confirmClearThreatIntel() {
+        if (isBusy) {
+            AlertDialog.Builder(this)
+                .setMessage("Сначала дождись завершения текущей операции.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Удалить данные Threat Intelligence?")
+            .setMessage(
+                "Будут удалены сохранённый API-ключ MalwareBazaar, локальный кэш SHA-256 и ключ Android Keystore для API-ключа. Для следующих обновлений ключ придётся добавить заново."
+            )
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Удалить") { _, _ ->
+                try {
+                    threatIntelStore.clearAllData()
+                    showTab(TAB_PRIVACY_CENTER)
+                    AlertDialog.Builder(this)
+                        .setMessage("API-ключ и локальная база угроз удалены.")
+                        .setPositiveButton("ОК", null)
+                        .show()
+                } catch (error: Exception) {
+                    showThreatIntelError(error)
+                }
+            }
+            .show()
     }
 
     private fun sectionHeading(page: LinearLayout, title: String, subtitle: String = "") {
@@ -4138,7 +4376,7 @@ class MainActivity : Activity() {
     private val UI_WARNING_STROKE = Color.rgb(129, 82, 45)
 
     companion object {
-        private const val APP_VERSION = "1.31"
+        private const val APP_VERSION = "1.32"
         private const val TAB_HOME = "home"
         private const val TAB_SCANNER = "scanner"
         private const val TAB_INTELLIGENCE = "intelligence"
@@ -4148,6 +4386,7 @@ class MainActivity : Activity() {
         private const val TAB_HISTORY = "history"
         private const val TAB_DEVICE = "device"
         private const val TAB_ANTIDOX = "anti_dox_profile"
+        private const val TAB_PRIVACY_CENTER = "privacy_center"
         private const val TAB_MORE = "more"
         private const val PREFS_NAME = "shield_local_data"
         private const val KEY_HISTORY = "history_json"

@@ -71,6 +71,19 @@ internal class ThreatIntelStore(
         if (keyStore.containsAlias(keyAlias)) keyStore.deleteEntry(keyAlias)
     }
 
+    @Synchronized
+    fun clearAllData() {
+        if (authFile.exists() && !authFile.delete()) {
+            throw IllegalStateException("Не удалось удалить зашифрованный API-ключ.")
+        }
+        if (databaseFile.exists() && !databaseFile.delete()) {
+            throw IllegalStateException("Не удалось удалить локальную базу индикаторов.")
+        }
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (keyStore.containsAlias(keyAlias)) keyStore.deleteEntry(keyAlias)
+        cachedSnapshot = Snapshot(0L, emptyList(), emptyMap())
+    }
+
     fun indicatorCount(): Int = snapshot().items.size
 
     fun lastUpdatedAt(): Long = snapshot().updatedAt
