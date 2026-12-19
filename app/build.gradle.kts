@@ -22,8 +22,8 @@ android {
         applicationId = "com.shieldprotect.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 30
-        versionName = "1.29"
+        versionCode = 31
+        versionName = "1.30"
     }
 
     signingConfigs {
@@ -67,4 +67,5 @@ gradle.taskGraph.whenReady {
 dependencies {
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("androidx.exifinterface:exifinterface:1.4.2")
+    testImplementation("junit:junit:4.13.2")
 }

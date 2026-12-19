@@ -34,6 +34,9 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: Run JVM unit tests
+        run: gradle --no-daemon testDebugUnitTest
+
       - name: Detect stable release signing secrets
         id: signing
         env:

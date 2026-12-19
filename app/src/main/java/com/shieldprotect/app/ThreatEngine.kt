@@ -158,15 +158,15 @@ object ThreatEngine {
             when {
                 prediction.aboveThreshold -> {
                     reasons.add(
-                        "Локальная ML-модель: оценка \${prediction.scorePercent}/100 " +
-                            "по разрешениям APK (порог \${prediction.thresholdPercent}/100). " +
+                        "Локальная ML-модель: оценка ${prediction.scorePercent}/100 " +
+                            "по разрешениям APK (порог ${prediction.thresholdPercent}/100). " +
                             "Это сигнал для ручной проверки, не доказательство вредоносности."
                     )
                     score = maxOf(score, ALERT_SCORE)
                 }
                 score >= ALERT_SCORE -> {
                     reasons.add(
-                        "Локальная ML-модель: \${prediction.scorePercent}/100, ниже порога предупреждения."
+                        "Локальная ML-модель: ${prediction.scorePercent}/100, ниже порога предупреждения."
                     )
                 }
             }

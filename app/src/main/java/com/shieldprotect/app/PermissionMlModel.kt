@@ -23,7 +23,7 @@ data class PermissionMlPrediction(
  * manifest. It does not inspect DEX/API calls or runtime behaviour. Its output
  * is a model score, not a calibrated real-world malware probability.
  */
-class PermissionMlModel private constructor(
+class PermissionMlModel internal constructor(
     private val featureNames: Array<String>,
     private val coefficients: DoubleArray,
     private val intercept: Double,

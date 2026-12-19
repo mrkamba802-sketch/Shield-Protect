@@ -2,7 +2,9 @@ package com.shieldprotect.app
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
+import java.io.InputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -74,8 +76,7 @@ internal class ThreatIntelStore(
     fun lastUpdatedAt(): Long = snapshot().updatedAt
 
     fun findIndicator(hash: String): ThreatIntelIndicator? {
-        val normalized = hash.trim().lowercase()
-        if (!SHA256_PATTERN.matches(normalized)) return null
+        val normalized = ThreatIntelHash.normalize(hash) ?: return null
         return snapshot().byHash[normalized]
     }
 
@@ -101,8 +102,7 @@ internal class ThreatIntelStore(
         val fresh = linkedMapOf<String, ThreatIntelIndicator>()
         for (index in 0 until data.length()) {
             val item = data.optJSONObject(index) ?: continue
-            val hash = item.optString("sha256_hash").trim().lowercase()
-            if (!SHA256_PATTERN.matches(hash)) continue
+            val hash = ThreatIntelHash.normalize(item.optString("sha256_hash")) ?: continue
 
             fresh[hash] = ThreatIntelIndicator(
                 sha256 = hash,
@@ -157,18 +157,36 @@ internal class ThreatIntelStore(
                 .toByteArray(StandardCharsets.UTF_8)
             connection.outputStream.use { output -> output.write(body) }
             val statusCode = connection.responseCode
-            val input = if (statusCode in 200..299) connection.inputStream else connection.errorStream
-            val text = input?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }.orEmpty()
             require(statusCode in 200..299) {
                 "Сервер MalwareBazaar вернул HTTP $statusCode."
             }
-            require(text.length <= MAX_RESPONSE_CHARS) {
-                "Ответ базы угроз слишком большой и не был сохранён."
+            val text = connection.inputStream.use { input ->
+                readUtf8Limited(input, MAX_RESPONSE_BYTES)
             }
             return JSONObject(text)
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun readUtf8Limited(input: InputStream, maxBytes: Int): String {
+        val output = ByteArrayOutputStream(minOf(maxBytes, 8 * 1024))
+        val buffer = ByteArray(8 * 1024)
+        var totalBytes = 0
+
+        input.use { stream ->
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                require(count <= maxBytes - totalBytes) {
+                    "Ответ базы угроз слишком большой и не был сохранён."
+                }
+                output.write(buffer, 0, count)
+                totalBytes += count
+            }
+        }
+
+        return output.toString(StandardCharsets.UTF_8.name())
     }
 
     private fun snapshot(): Snapshot {
@@ -186,8 +204,7 @@ internal class ThreatIntelStore(
             val items = mutableListOf<ThreatIntelIndicator>()
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
-                val hash = item.optString("sha256").trim().lowercase()
-                if (!SHA256_PATTERN.matches(hash)) continue
+                val hash = ThreatIntelHash.normalize(item.optString("sha256")) ?: continue
                 items.add(
                     ThreatIntelIndicator(
                         sha256 = hash,
@@ -349,7 +366,7 @@ internal class ThreatIntelStore(
         private const val DEFAULT_LOOKBACK_HOURS = 168
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 25_000
-        private const val MAX_RESPONSE_CHARS = 8 * 1024 * 1024
+        private const val MAX_RESPONSE_BYTES = 8 * 1024 * 1024
         private const val MAX_SYNC_ITEMS = 20_000
         private const val MAX_DATABASE_ITEMS = 20_000
         private const val MAX_DATABASE_BYTES = 8L * 1024L * 1024L
@@ -359,6 +376,5 @@ internal class ThreatIntelStore(
         private const val TAG_BYTES = 16
         private const val MIN_ENCRYPTED_BYTES = 5L + IV_BYTES + TAG_BYTES + 1L
         private const val MAX_ENCRYPTED_BYTES = 8_192L
-        private val SHA256_PATTERN = Regex("^[0-9a-f]{64}$")
     }
 }
