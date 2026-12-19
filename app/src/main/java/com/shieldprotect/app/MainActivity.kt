@@ -2785,7 +2785,6 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, -2, 1f))
         val percent = text("$fullScanPercent%", 19f, UI_TEXT, true).apply {
             setTextColor(UI_ACCENT)
-            tabularNums = true
         }
         fullScanPercentView = percent
         header.addView(percent)
