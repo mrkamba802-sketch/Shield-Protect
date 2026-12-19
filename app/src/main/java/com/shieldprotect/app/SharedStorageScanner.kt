@@ -20,6 +20,7 @@ object SharedStorageScanner {
     private const val MAX_ENTRIES = 24_000
     private const val MAX_APK_FILES = 1_500
     private const val MAX_APK_BYTES = 150L * 1024L * 1024L
+    private const val MAX_HASH_LOOKUP_BYTES = 64L * 1024L * 1024L
     private const val MAX_DEPTH = 18
     private val APK_EXTENSIONS = setOf("apk")
 
@@ -127,7 +128,9 @@ object SharedStorageScanner {
                         fileName = child.name,
                         fileLastModified = child.lastModified(),
                         mlModel = PermissionMlModel.get(context),
-                        knownThreat = threatIntelStore.findIndicator(child)
+                        knownThreat = if (child.length() <= MAX_HASH_LOOKUP_BYTES) {
+                            threatIntelStore.findIndicator(child)
+                        } else null
                     )?.let { suspicious.add(it) }
                 } catch (_: SecurityException) {
                     unreadable++
