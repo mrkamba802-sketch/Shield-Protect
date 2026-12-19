@@ -1783,7 +1783,14 @@ class MainActivity : Activity() {
                     } catch (_: Exception) {
                         continue
                     }
-                    evaluateInstalledApp(info, app)?.let { findings.add(it) }
+                    val installedApk = app.sourceDir?.let { File(it) }
+                    val knownThreat = if (
+                        threatIntelStore.indicatorCount() > 0 &&
+                        installedApk != null &&
+                        installedApk.isFile &&
+                        installedApk.length() in 1L..MAX_INSTALLED_APK_HASH_BYTES
+                    ) threatIntelStore.findIndicator(installedApk) else null
+                    evaluateInstalledApp(info, app, knownThreat)?.let { findings.add(it) }
                 }
                 findings.sortByDescending { it.score }
                 runOnUiThread {
@@ -1810,12 +1817,17 @@ class MainActivity : Activity() {
         showTab(currentTab)
     }
 
-    private fun evaluateInstalledApp(info: PackageInfo, app: ApplicationInfo): AppFinding? {
+    private fun evaluateInstalledApp(
+        info: PackageInfo,
+        app: ApplicationInfo,
+        knownThreat: ThreatIntelIndicator? = null
+    ): AppFinding? {
         val finding = ThreatEngine.assessInstalledApp(
             packageManager,
             app,
             info,
-            PermissionMlModel.get(this)
+            PermissionMlModel.get(this),
+            knownThreat
         ) ?: return null
         return AppFinding(
             finding.label,
@@ -4066,6 +4078,7 @@ class MainActivity : Activity() {
         private const val REQUEST_FOLDER = 2043
         private const val REQUEST_NOTIFICATIONS = 2044
         private const val MAX_FILE_BYTES = 150L * 1024L * 1024L
+        private const val MAX_INSTALLED_APK_HASH_BYTES = 64L * 1024L * 1024L
         private const val MAX_HISTORY = 50
     }
 }
