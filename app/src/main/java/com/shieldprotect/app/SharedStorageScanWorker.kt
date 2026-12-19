@@ -85,6 +85,24 @@ class SharedStorageScanWorker(
                 findingCount = result.suspiciousApks.size,
                 reasons = result.suspiciousApks.flatMap { it.reasons }
             )
+            if (!result.truncated && result.unreadableEntries == 0) {
+                ThreatTrendStore(applicationContext.noBackupFilesDir).record(
+                    source = ThreatTrendSource.SHARED_STORAGE,
+                    timestamp = now,
+                    findings = result.suspiciousApks.map { finding ->
+                        val categories = ThreatReasonExplainer.categories(finding.reasons)
+                            .sorted()
+                            .joinToString("|")
+                        ThreatTrendFinding(
+                            id = ThreatTrendStore.fingerprint(
+                                ThreatTrendSource.SHARED_STORAGE,
+                                finding.packageName + "|" + categories
+                            ),
+                            severity = ThreatTrendStore.severityFor(finding.score)
+                        )
+                    }
+                )
+            }
             postFindings(result.suspiciousApks, preferences)
             Result.success()
         } catch (_: SecurityException) {

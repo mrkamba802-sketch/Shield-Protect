@@ -73,6 +73,7 @@ class MainActivity : Activity() {
     private val threatIntelStore by lazy { ThreatIntelStore(noBackupFilesDir) }
     private val threatIntelSyncHistoryStore by lazy { ThreatIntelSyncHistoryStore(noBackupFilesDir) }
     private val findingReviewStore by lazy { FindingReviewStore(noBackupFilesDir) }
+    private val threatTrendStore by lazy { ThreatTrendStore(noBackupFilesDir) }
     private val scanHistoryStore by lazy { ScanHistoryStore(this) }
     private var threatIntelSyncRunning = false
 
@@ -1124,6 +1125,8 @@ class MainActivity : Activity() {
         page.addView(signatures)
         page.addView(space(8))
         buildThreatFindingsManager(page)
+        page.addView(space(8))
+        buildThreatTrendPanel(page)
     }
 
 
@@ -1602,6 +1605,7 @@ class MainActivity : Activity() {
         val scanCount = try { scanHistoryStore.entries().size } catch (_: Exception) { 0 }
         val eventCount = try { historyEntries().size } catch (_: Exception) { 0 }
         val intelSyncHistoryCount = try { threatIntelSyncHistoryStore.entries().size } catch (_: Exception) { 0 }
+        val trendHistoryCount = try { threatTrendStore.snapshots().size } catch (_: Exception) { 0 }
         val dataCard = card()
         addPrivacyDataRow(
             dataCard,
@@ -1614,6 +1618,7 @@ class MainActivity : Activity() {
             "${if (intelKeyPresent) "API-ключ сохранён" else "API-ключ не сохранён"} · индикаторов: $intelCount."
         )
         addPrivacyDataRow(dataCard, "История синхронизаций Threat Intelligence", "$intelSyncHistoryCount записей (до 30 последних запросов).")
+        addPrivacyDataRow(dataCard, "История динамики угроз", "$trendHistoryCount локальных сводок (до 30 на тип проверки).")
         addPrivacyDataRow(dataCard, "История сканирований", "$scanCount записей.")
         addPrivacyDataRow(dataCard, "Журнал событий", "$eventCount записей.")
         addPrivacyDataRow(
@@ -1644,6 +1649,10 @@ class MainActivity : Activity() {
         page.addView(space(6))
         page.addView(actionButton("Очистить журнал синхронизаций Threat Intelligence", false) {
             confirmClearThreatIntelHistory()
+        }, fullWidth())
+        page.addView(space(6))
+        page.addView(actionButton("Очистить историю динамики угроз", false) {
+            confirmClearThreatTrendHistory()
         }, fullWidth())
         page.addView(space(9))
         page.addView(text(
@@ -1695,6 +1704,7 @@ class MainActivity : Activity() {
                     .apply()
                 scanHistoryStore.clear()
                 findingReviewStore.clear()
+                threatTrendStore.clear()
                 pendingSelectedFile?.delete()
                 pendingSelectedFile = null
                 pendingSelectedFileName = "selected-file"
@@ -1739,6 +1749,32 @@ class MainActivity : Activity() {
                         .show()
                 } catch (error: Exception) {
                     showAntiDoxStorageError(error)
+                }
+            }
+            .show()
+    }
+
+    private fun confirmClearThreatTrendHistory() {
+        if (isBusy) {
+            AlertDialog.Builder(this)
+                .setMessage("Сначала дождись завершения текущей проверки.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Очистить историю динамики?")
+            .setMessage("Будут удалены только локальные сводки и необратимые идентификаторы для сравнения. Результаты текущей проверки, API-ключ и база угроз не затрагиваются.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Очистить") { _, _ ->
+                try {
+                    threatTrendStore.clear()
+                    showTab(TAB_PRIVACY_CENTER)
+                } catch (error: Exception) {
+                    AlertDialog.Builder(this)
+                        .setMessage(error.message ?: "Не удалось очистить историю динамики.")
+                        .setPositiveButton("ОК", null)
+                        .show()
                 }
             }
             .show()
@@ -2080,6 +2116,7 @@ class MainActivity : Activity() {
                             listOfNotNull(updated)
                         ).sortedByDescending { it.score }
                     persistInstalledFindingsSnapshot(appFindings)
+                    recordInstalledAppTrend(appFindings, System.currentTimeMillis())
                     scanHistoryStore.record(
                         source = "Отдельное приложение",
                         status = "Перепроверено",
@@ -2169,6 +2206,7 @@ class MainActivity : Activity() {
                         knownHashMatch = known != null
                     )
                     lastFileScanTime = System.currentTimeMillis()
+                    recordSelectedFileTrend(lastFileReport!!, lastFileScanTime)
                     scanHistoryStore.record(
                         source = "Хеш выбранного файла",
                         status = "Перепроверено",
@@ -2196,6 +2234,127 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+
+    private fun buildThreatTrendPanel(page: LinearLayout) {
+        sectionHeading(page, "Динамика угроз", "локальная история")
+        page.addView(text(
+            "Сравниваются только завершённые проверки одного типа. Первая запись служит исходной точкой; ограниченные и незавершённые проверки не трактуются как исчезновение сигналов.",
+            10.5f, UI_MUTED
+        ))
+        val sources = listOf(
+            ThreatTrendSource.INSTALLED_APPS,
+            ThreatTrendSource.SHARED_STORAGE,
+            ThreatTrendSource.SELECTED_FILE
+        )
+        var hasHistory = false
+        sources.forEach { source ->
+            val history = try { threatTrendStore.history(source).take(6).asReversed() } catch (_: Exception) { emptyList() }
+            val latest = history.lastOrNull() ?: return@forEach
+            hasHistory = true
+            val box = card()
+            val title = when (source) {
+                ThreatTrendSource.INSTALLED_APPS -> "Установленные приложения"
+                ThreatTrendSource.SHARED_STORAGE -> "Общая память"
+                ThreatTrendSource.SELECTED_FILE -> "Выбранные файлы"
+            }
+            box.addView(text(title, 13f, UI_TEXT, true))
+            box.addView(space(3))
+            box.addView(text("Последняя проверка: ${formatDate(latest.timestamp)} · сигналов: ${latest.totalCount}", 10f, UI_MUTED))
+            box.addView(space(6))
+            if (latest.hasPrevious) {
+                box.addView(text(
+                    "Новые: ${latest.newCount} · исчезли: ${latest.resolvedCount} · без изменений: ${latest.unchangedCount}",
+                    11f, UI_TEXT, true
+                ))
+            } else {
+                box.addView(text(
+                    "Исходная точка. Сравнение появится после следующей полной проверки этого типа.",
+                    10.5f, UI_MUTED
+                ))
+            }
+            box.addView(space(4))
+            box.addView(text(
+                "Высокий риск: ${latest.highCount} · средний: ${latest.mediumCount} · низкий: ${latest.lowCount}",
+                10f, UI_MUTED
+            ))
+            if (history.size > 1) {
+                box.addView(space(9))
+                box.addView(text("ИСТОРИЯ · ПОСЛЕДНИЕ ${history.size} ПРОВЕРОК", 9f, UI_ACCENT, true))
+                val maxCount = maxOf(1, history.maxOf { it.totalCount })
+                history.forEach { snapshot ->
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    val date = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
+                        .format(Date(snapshot.timestamp))
+                    row.addView(text(date, 9f, UI_MUTED), LinearLayout.LayoutParams(dp(78), -2))
+                    val bar = ProgressBar(
+                        this,
+                        null,
+                        android.R.attr.progressBarStyleHorizontal
+                    ).apply {
+                        max = maxCount
+                        progress = snapshot.totalCount.coerceAtMost(maxCount)
+                        isIndeterminate = false
+                    }
+                    row.addView(bar, LinearLayout.LayoutParams(0, dp(12), 1f).apply {
+                        leftMargin = dp(5)
+                        rightMargin = dp(7)
+                    })
+                    row.addView(text(snapshot.totalCount.toString(), 9f, UI_TEXT, true))
+                    box.addView(row, fullWidth())
+                    box.addView(space(3))
+                }
+            }
+            page.addView(box)
+        }
+        if (!hasHistory) {
+            emptyState(
+                page,
+                "↗",
+                "Истории динамики пока нет",
+                "Запусти проверку приложений, общей памяти или выбери файл. Первое завершённое сканирование станет исходной точкой."
+            )
+        }
+    }
+
+    private fun recordInstalledAppTrend(findings: List<AppFinding>, timestamp: Long) {
+        val trendFindings = findings.map { finding ->
+            val categories = ThreatReasonExplainer.categories(finding.reasons)
+                .sorted()
+                .joinToString("|")
+            ThreatTrendFinding(
+                id = ThreatTrendStore.fingerprint(
+                    ThreatTrendSource.INSTALLED_APPS,
+                    finding.packageName + "|" + categories
+                ),
+                severity = ThreatTrendStore.severityFor(finding.score)
+            )
+        }
+        threatTrendStore.record(ThreatTrendSource.INSTALLED_APPS, timestamp, trendFindings)
+    }
+
+    private fun recordSelectedFileTrend(report: FileReport, timestamp: Long) {
+        val findings = if (report.score > 0) {
+            listOf(
+                ThreatTrendFinding(
+                    id = ThreatTrendStore.fingerprint(
+                        ThreatTrendSource.SELECTED_FILE,
+                        report.sha256.lowercase(Locale.ROOT) + "|" + report.detectedType
+                    ),
+                    severity = ThreatTrendStore.severityFor(
+                        report.score,
+                        report.knownHashMatch
+                    )
+                )
+            )
+        } else {
+            emptyList()
+        }
+        threatTrendStore.record(ThreatTrendSource.SELECTED_FILE, timestamp, findings)
     }
 
     private fun appFindingCard(finding: AppFinding): LinearLayout {
@@ -2506,6 +2665,7 @@ class MainActivity : Activity() {
 
         appFindings = restored
         checkedAppCount = preferences.getInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED, 0)
+        recordInstalledAppTrend(restored, lastScan)
         displayedInstalledScanTime = lastScan
     }
 
@@ -2536,6 +2696,7 @@ class MainActivity : Activity() {
             .putInt(ScheduledSecurityScanWorker.KEY_AUTO_LAST_CHECKED, checked)
             .apply()
         persistInstalledFindingsSnapshot(findings)
+        recordInstalledAppTrend(findings, scannedAt)
         displayedInstalledScanTime = scannedAt
     }
 
@@ -4297,6 +4458,7 @@ class MainActivity : Activity() {
                     stagingForCleanup = null
                     lastFileReport = report
                     lastFileScanTime = System.currentTimeMillis()
+                    recordSelectedFileTrend(report, lastFileScanTime)
                     scanHistoryStore.record(
                         source = "Выбранный файл",
                         status = "Завершено",
@@ -4875,7 +5037,7 @@ class MainActivity : Activity() {
     private val UI_WARNING_STROKE = Color.rgb(129, 82, 45)
 
     companion object {
-        private const val APP_VERSION = "1.34"
+        private const val APP_VERSION = "1.35"
         private const val TAB_HOME = "home"
         private const val TAB_SCANNER = "scanner"
         private const val TAB_INTELLIGENCE = "intelligence"

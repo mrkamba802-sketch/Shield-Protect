@@ -93,6 +93,22 @@ class ScheduledSecurityScanWorker(
                 findingCount = findings.size,
                 reasons = findings.flatMap { it.reasons }
             )
+            ThreatTrendStore(applicationContext.noBackupFilesDir).record(
+                source = ThreatTrendSource.INSTALLED_APPS,
+                timestamp = now,
+                findings = findings.map { finding ->
+                    val categories = ThreatReasonExplainer.categories(finding.reasons)
+                        .sorted()
+                        .joinToString("|")
+                    ThreatTrendFinding(
+                        id = ThreatTrendStore.fingerprint(
+                            ThreatTrendSource.INSTALLED_APPS,
+                            finding.packageName + "|" + categories
+                        ),
+                        severity = ThreatTrendStore.severityFor(finding.score)
+                    )
+                }
+            )
             postNewFindingsIfAllowed(findings, preferences)
             Result.success()
         } catch (_: SecurityException) {
