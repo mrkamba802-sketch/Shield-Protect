@@ -46,7 +46,7 @@ object SharedStorageScanner {
         var truncated = false
 
         val packageManager = context.packageManager
-        val threatIntelStore = ThreatIntelStore(context)
+        val threatIntelStore = ThreatIntelStore(context.noBackupFilesDir)
         val parseFlags = PackageManager.GET_PERMISSIONS or
             PackageManager.GET_SERVICES or
             PackageManager.GET_SIGNING_CERTIFICATES
