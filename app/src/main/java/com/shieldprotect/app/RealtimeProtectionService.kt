@@ -230,7 +230,7 @@ class RealtimeProtectionService : Service() {
             }
 
             val hash = sha256(tempFile)
-            val knownThreat = ThreatIntelStore(this).findIndicator(hash)
+            val knownThreat = ThreatIntelStore(noBackupFilesDir).findIndicator(hash)
             if (knownThreat != null) score = 100
 
             if (score >= ALERT_SCORE) {
