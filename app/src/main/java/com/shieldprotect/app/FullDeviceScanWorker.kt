@@ -1,16 +1,25 @@
 package com.shieldprotect.app
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Environment
 import androidx.work.Data
+import androidx.work.ForegroundInfo
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import java.io.File
 import java.security.MessageDigest
 import java.util.ArrayDeque
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -43,6 +52,7 @@ class FullDeviceScanWorker(
         var protectedAreas = 0
 
         return try {
+            promoteToForeground()
             publishProgress("Получение списка приложений…", 0, 0, 0)
 
             val apps = try {
@@ -343,13 +353,84 @@ class FullDeviceScanWorker(
         return Result.failure()
     }
 
+    private fun promoteToForeground() {
+        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            NotificationChannel(
+                NOTIFICATION_CHANNEL_ID,
+                "Shield Protect · полное сканирование",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Текущий этап и ход ручной проверки устройства"
+                setShowBadge(false)
+            }
+        )
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pendingIntent = PendingIntent.getActivity(
+            applicationContext,
+            NOTIFICATION_REQUEST_CODE,
+            Intent(applicationContext, MainActivity::class.java),
+            pendingFlags
+        )
+        val notification = Notification.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_search)
+            .setContentTitle("Shield Protect · сканирование")
+            .setContentText("Подготовка списка приложений и файлов…")
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, 0, true)
+            .build()
+        val foregroundInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ForegroundInfo(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            ForegroundInfo(NOTIFICATION_ID, notification)
+        }
+        setForegroundAsync(foregroundInfo).get(30, TimeUnit.SECONDS)
+        foregroundActive = true
+    }
+
+    private var foregroundActive = false
+    private var lastNotificationPercent = -1
+    private var lastNotificationStage = ""
+
     private fun publishProgress(stage: String, processed: Int, total: Int, percent: Int) {
+        val safePercent = percent.coerceIn(0, 100)
         setProgressAsync(Data.Builder()
             .putString(KEY_PROGRESS_STAGE, stage)
             .putInt(KEY_PROGRESS_PROCESSED, processed)
             .putInt(KEY_PROGRESS_TOTAL, total)
-            .putInt(KEY_PROGRESS_PERCENT, percent.coerceIn(0, 100))
+            .putInt(KEY_PROGRESS_PERCENT, safePercent)
             .build())
+
+        if (foregroundActive &&
+            (safePercent == 100 || safePercent >= lastNotificationPercent + 5 || stage != lastNotificationStage)
+        ) {
+            val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pendingIntent = PendingIntent.getActivity(
+                applicationContext,
+                NOTIFICATION_REQUEST_CODE,
+                Intent(applicationContext, MainActivity::class.java),
+                flags
+            )
+            val notification = Notification.Builder(applicationContext, NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_menu_search)
+                .setContentTitle("Shield Protect · сканирование")
+                .setContentText("$stage · $safePercent%")
+                .setContentIntent(pendingIntent)
+                .setOngoing(safePercent < 100)
+                .setOnlyAlertOnce(true)
+                .setProgress(100, safePercent, false)
+                .build()
+            manager.notify(NOTIFICATION_ID, notification)
+            lastNotificationPercent = safePercent
+            lastNotificationStage = stage
+        }
     }
 
     private fun enumerateSharedFiles(): EnumerationResult {
@@ -520,6 +601,9 @@ class FullDeviceScanWorker(
         const val KEY_PROGRESS_TOTAL = "progress_total"
         const val KEY_PROGRESS_PERCENT = "progress_percent"
         private const val PROGRESS_BATCH = 8
+        private const val NOTIFICATION_CHANNEL_ID = "shield_full_scan_foreground"
+        private const val NOTIFICATION_ID = 4601
+        private const val NOTIFICATION_REQUEST_CODE = 4602
         private const val MAX_DIRECTORY_ENTRIES = 60_000
         private const val MAX_FILES = 30_000
         private const val MAX_DEPTH = 24
