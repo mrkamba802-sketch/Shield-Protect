@@ -126,7 +126,7 @@ class FullDeviceScanWorker(
             for (file in files) {
                 if (isStopped) return cancelledResult(history, processed, findings.size)
                 val length = runCatching { file.length() }.getOrDefault(-1L)
-                if (length <= 0L || length > MAX_SINGLE_FILE_BYTES ||
+                if (length < 0L || length > MAX_SINGLE_FILE_BYTES ||
                     hashedBytes + length > MAX_TOTAL_HASHED_BYTES
                 ) {
                     skipped++

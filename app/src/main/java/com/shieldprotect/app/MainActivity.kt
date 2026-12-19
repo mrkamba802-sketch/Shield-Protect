@@ -2868,6 +2868,12 @@ class MainActivity : Activity() {
                 10f, UI_WARNING
             ))
         }
+        if (!hasAllFilesAccess()) {
+            result.addView(space(7))
+            result.addView(smallButton("Настроить доступ к файлам") {
+                openAllFilesAccessSettings()
+            }, fullWidth())
+        }
 
         val stored = try {
             JSONArray(preferences.getString(FullDeviceScanWorker.KEY_FINDINGS_JSON, "[]"))
@@ -2895,6 +2901,22 @@ class MainActivity : Activity() {
 
     private fun startFullDeviceScan() {
         if (fullScanRunning || isBusy) return
+        if (!hasAllFilesAccess()) {
+            AlertDialog.Builder(this)
+                .setTitle("Нужен доступ к общим файлам")
+                .setMessage(
+                    "Для проверки доступных документов, фото, архивов и APK Android просит отдельно разрешить Shield Protect управление всеми файлами. " +
+                        "Без этого можно проверить установленные приложения, но отчёт будет частичным."
+                )
+                .setPositiveButton("Настроить доступ") { _, _ -> openAllFilesAccessSettings() }
+                .setNegativeButton("Продолжить без файлов") { _, _ -> enqueueFullDeviceScan() }
+                .show()
+            return
+        }
+        enqueueFullDeviceScan()
+    }
+
+    private fun enqueueFullDeviceScan() {
         try {
             val request = OneTimeWorkRequestBuilder<FullDeviceScanWorker>().build()
             fullScanRunning = true
