@@ -28,7 +28,7 @@ class ScheduledSecurityScanWorker(
                 Context.MODE_PRIVATE
             )
             val apps = packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
-            val threatIntelStore = ThreatIntelStore(applicationContext)
+            val threatIntelStore = ThreatIntelStore(applicationContext.noBackupFilesDir)
             val hasThreatIntelIndicators = threatIntelStore.indicatorCount() > 0
             val findings = mutableListOf<ThreatFinding>()
             var checked = 0
