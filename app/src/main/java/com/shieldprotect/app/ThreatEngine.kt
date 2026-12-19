@@ -25,19 +25,27 @@ object ThreatEngine {
         packageManager: PackageManager,
         app: ApplicationInfo,
         info: PackageInfo,
-        mlModel: PermissionMlModel? = null
+        mlModel: PermissionMlModel? = null,
+        knownThreat: ThreatIntelIndicator? = null
     ): ThreatFinding? {
         if ((app.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return null
 
         val requested = info.requestedPermissions?.toSet() ?: emptySet()
         val services = info.services ?: emptyArray()
-        val (score, reasons) = assessSignals(
+        val (ruleScore, ruleReasons) = assessSignals(
             requested = requested,
             services = services,
             debuggable = (app.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0,
             testOnly = false,
             mlModel = mlModel
         )
+        val reasons = ruleReasons.toMutableList()
+        var score = ruleScore
+        knownThreat?.let { indicator ->
+            score = 100
+            val family = indicator.signature.ifBlank { "семейство не указано" }
+            reasons.add("SHA-256 найден в локальной базе MalwareBazaar: $family")
+        }
         if (score < ALERT_SCORE) return null
 
         val label = try {
