@@ -22,8 +22,8 @@ android {
         applicationId = "com.shieldprotect.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 36
-        versionName = "1.35"
+        versionCode = 37
+        versionName = "1.36"
     }
 
     signingConfigs {

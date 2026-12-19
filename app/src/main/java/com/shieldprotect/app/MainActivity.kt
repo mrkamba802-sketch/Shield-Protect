@@ -48,6 +48,13 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.concurrent.thread
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import java.util.concurrent.TimeUnit
+
 
 class MainActivity : Activity() {
 
@@ -76,6 +83,20 @@ class MainActivity : Activity() {
     private val threatTrendStore by lazy { ThreatTrendStore(noBackupFilesDir) }
     private val scanHistoryStore by lazy { ScanHistoryStore(this) }
     private var threatIntelSyncRunning = false
+
+    private var fullScanObserver: Observer<WorkInfo>? = null
+    private var fullScanLiveData: LiveData<WorkInfo>? = null
+    private var observedFullScanId: UUID? = null
+    private var fullScanRunning = false
+    private var fullScanPercent = 0
+    private var fullScanProcessed = 0
+    private var fullScanTotal = 0
+    private var fullScanStage = "Подготовка сканирования"
+    private var fullScanProgressBar: ProgressBar? = null
+    private var fullScanPercentView: TextView? = null
+    private var fullScanCountView: TextView? = null
+    private var fullScanStageView: TextView? = null
+
 
     private var appFindings: List<AppFinding> = emptyList()
     private var checkedAppCount = 0
@@ -150,6 +171,7 @@ class MainActivity : Activity() {
         if (this::preferences.isInitialized) {
             DevicePolicyUninstallProtection.sync(this)
             refreshStoredScanResults()
+            attachToSavedFullScan()
         }
         if (this::contentHost.isInitialized) {
             if (preferences.getBoolean(KEY_AUTO_SCAN_ENABLED, false)) {
@@ -192,6 +214,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        clearFullScanObserver()
         pendingSelectedFile?.delete()
         pendingSafePhoto?.delete()
         pendingVaultExportFile?.delete()
@@ -396,7 +419,14 @@ class MainActivity : Activity() {
         statusLine.addView(statusText, LinearLayout.LayoutParams(0, -2, 1f))
         hero.addView(statusLine)
         hero.addView(space(17))
-        hero.addView(actionButton("Проверить устройство", true) { startInstalledScan() }, fullWidth())
+        hero.addView(
+            buildFullScanButton(),
+            LinearLayout.LayoutParams(dp(148), dp(148)).apply { gravity = Gravity.CENTER }
+        )
+        if (fullScanRunning) {
+            hero.addView(space(10))
+            hero.addView(fullScanProgressCard())
+        }
         hero.addView(space(7))
         hero.addView(actionButton("Сканировать файл", false) {
             showTab(TAB_SCANNER)
@@ -404,6 +434,7 @@ class MainActivity : Activity() {
         }, fullWidth())
         page.addView(hero)
 
+        addFullScanResultCard(page)
         page.addView(space(15))
         buildSecurityOverview(page)
 
@@ -529,6 +560,16 @@ class MainActivity : Activity() {
         page.addView(text("Проверка приложений и файлов", 22f, UI_TEXT, true))
         page.addView(space(5))
         page.addView(text("Локально · без запуска файлов", 11.5f, UI_MUTED))
+        page.addView(space(14))
+        page.addView(
+            buildFullScanButton(),
+            LinearLayout.LayoutParams(dp(148), dp(148)).apply { gravity = Gravity.CENTER }
+        )
+        if (fullScanRunning) {
+            page.addView(space(10))
+            page.addView(fullScanProgressCard())
+        }
+        addFullScanResultCard(page)
         page.addView(space(14))
         actionPanel(page, "01", "Приложения", "Проверить установленные приложения", "Сканировать", true) {
             startInstalledScan()
@@ -2706,6 +2747,266 @@ class MainActivity : Activity() {
         persistInstalledFindingsSnapshot(findings)
         recordInstalledAppTrend(findings, scannedAt)
         displayedInstalledScanTime = scannedAt
+    }
+
+
+    private fun buildFullScanButton(): Button = Button(this).apply {
+        text = "СКАНИРОВАТЬ"
+        isAllCaps = false
+        textSize = 15f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.rgb(5, 24, 26))
+        minHeight = 0
+        minimumHeight = 0
+        minWidth = 0
+        minimumWidth = 0
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        stateListAnimator = null
+        elevation = dp(4).toFloat()
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xFF69E1CE.toInt(), 0xFF28B9B0.toInt())
+        ).apply {
+            cornerRadius = dp(24).toFloat()
+            setStroke(dp(2), 0xFF8CF2E6.toInt())
+        }
+        isEnabled = !fullScanRunning && !isBusy
+        alpha = if (isEnabled) 1f else 0.55f
+        setOnClickListener { startFullDeviceScan() }
+    }
+
+    private fun fullScanProgressCard(): LinearLayout {
+        val panel = card()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(text("ПОЛНОЕ СКАНИРОВАНИЕ", 10f, UI_ACCENT, true),
+            LinearLayout.LayoutParams(0, -2, 1f))
+        val percent = text("$fullScanPercent%", 19f, UI_TEXT, true).apply {
+            setTextColor(UI_ACCENT)
+            tabularNums = true
+        }
+        fullScanPercentView = percent
+        header.addView(percent)
+        panel.addView(header)
+        panel.addView(space(8))
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            this.progress = fullScanPercent.coerceIn(0, 100)
+            isIndeterminate = false
+            progressTintList = android.content.res.ColorStateList.valueOf(UI_ACCENT)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(UI_BORDER)
+        }
+        fullScanProgressBar = progress
+        panel.addView(progress, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(9)
+        ))
+        panel.addView(space(7))
+        val stage = text(fullScanStage, 11f, UI_TEXT, true)
+        fullScanStageView = stage
+        panel.addView(stage)
+        val count = text(
+            if (fullScanTotal > 0) "$fullScanProcessed из $fullScanTotal объектов обработано"
+            else "Составляется список доступных объектов…",
+            10f, UI_MUTED
+        )
+        fullScanCountView = count
+        panel.addView(count)
+        panel.addView(space(8))
+        panel.addView(smallButton("Остановить сканирование") { cancelFullDeviceScan() }, fullWidth())
+        return panel
+    }
+
+    private fun addFullScanResultCard(page: LinearLayout) {
+        val scannedAt = preferences.getLong(FullDeviceScanWorker.KEY_LAST_SCAN_AT, 0L)
+        if (scannedAt <= 0L) return
+
+        val apps = preferences.getInt(FullDeviceScanWorker.KEY_APPS_CHECKED, 0)
+        val files = preferences.getInt(FullDeviceScanWorker.KEY_FILES_CHECKED, 0)
+        val findings = preferences.getInt(FullDeviceScanWorker.KEY_FINDINGS, 0)
+        val hashMatches = preferences.getInt(FullDeviceScanWorker.KEY_HASH_MATCHES, 0)
+        val skipped = preferences.getInt(FullDeviceScanWorker.KEY_SKIPPED, 0)
+        val unreadable = preferences.getInt(FullDeviceScanWorker.KEY_UNREADABLE, 0)
+        val protected = preferences.getInt(FullDeviceScanWorker.KEY_PROTECTED_AREAS, 0)
+        val indicators = preferences.getInt(FullDeviceScanWorker.KEY_INDICATOR_COUNT, 0)
+        val partial = preferences.getBoolean(FullDeviceScanWorker.KEY_PARTIAL, true)
+
+        val result = card()
+        result.addView(text("ИТОГ ПОСЛЕДНЕГО СКАНИРОВАНИЯ", 10f, UI_ACCENT, true))
+        result.addView(space(7))
+        val headline = when {
+            hashMatches > 0 -> "СОВПАДЕНИЯ С ИЗВЕСТНЫМИ УГРОЗАМИ"
+            findings > 0 -> "ЕСТЬ РИСК-СИГНАЛЫ"
+            partial -> "ПРОВЕРКА ВЫПОЛНЕНА ЧАСТИЧНО"
+            else -> "СИГНАЛОВ НЕ ОБНАРУЖЕНО"
+        }
+        result.addView(statusBadge(headline, hashMatches == 0 && findings == 0 && !partial))
+        result.addView(space(7))
+        result.addView(text(
+            "Проверено приложений: $apps · файлов: $files",
+            11f, UI_TEXT, true
+        ))
+        result.addView(text(
+            "Риск-сигналов: $findings · совпадений SHA-256: $hashMatches",
+            10.5f, UI_MUTED
+        ))
+        result.addView(text(
+            "Недоступно: $unreadable · пропущено: $skipped · защищённых областей Android: $protected",
+            10.5f, UI_MUTED
+        ))
+        result.addView(text("Завершено: ${formatDate(scannedAt)}", 10f, UI_MUTED))
+        result.addView(space(5))
+        result.addView(text(
+            if (indicators > 0) "Локальная база содержит $indicators SHA-256 индикаторов. Обычные файлы сверялись по хешу; APK также анализировались по разрешениям и компонентам."
+            else "Локальная база SHA-256 пуста. APK анализировались по разрешениям и компонентам, но сверка файлов с известными сигнатурами не выполнялась.",
+            10f, UI_MUTED
+        ))
+        if (partial) {
+            result.addView(space(5))
+            result.addView(text(
+                "Покрытие неполное: Android закрывает часть папок приложений; крупные, недоступные или не поместившиеся в лимит файлы не считаются проверенными.",
+                10f, UI_WARNING
+            ))
+        }
+
+        val stored = try {
+            JSONArray(preferences.getString(FullDeviceScanWorker.KEY_FINDINGS_JSON, "[]"))
+        } catch (_: Exception) {
+            JSONArray()
+        }
+        if (stored.length() > 0) {
+            result.addView(space(9))
+            result.addView(text("Найденные элементы", 12f, UI_TEXT, true))
+            for (index in 0 until minOf(stored.length(), 6)) {
+                val item = stored.optJSONObject(index) ?: continue
+                result.addView(space(6))
+                result.addView(text(
+                    "${item.optString("kind", "Файл")} · ${item.optString("label", "Объект")}",
+                    11f, UI_TEXT, true
+                ))
+                result.addView(text(
+                    item.optString("reasons", "Требуется ручная проверка"),
+                    10f, UI_MUTED
+                ))
+            }
+        }
+        page.addView(result)
+    }
+
+    private fun startFullDeviceScan() {
+        if (fullScanRunning || isBusy) return
+        try {
+            val request = OneTimeWorkRequestBuilder<FullDeviceScanWorker>().build()
+            fullScanRunning = true
+            fullScanPercent = 0
+            fullScanProcessed = 0
+            fullScanTotal = 0
+            fullScanStage = "Ожидание запуска…"
+            preferences.edit()
+                .putString(KEY_FULL_SCAN_WORK_ID, request.id.toString())
+                .apply()
+            WorkManager.getInstance(applicationContext).enqueue(request)
+            observeFullDeviceScan(request.id)
+            showTab(currentTab)
+        } catch (_: Exception) {
+            fullScanRunning = false
+            fullScanStage = "Не удалось запустить сканирование"
+            showTab(currentTab)
+        }
+    }
+
+    private fun attachToSavedFullScan() {
+        val rawId = preferences.getString(KEY_FULL_SCAN_WORK_ID, null) ?: return
+        val id = runCatching { UUID.fromString(rawId) }.getOrNull() ?: run {
+            preferences.edit().remove(KEY_FULL_SCAN_WORK_ID).apply()
+            return
+        }
+        observeFullDeviceScan(id)
+    }
+
+    private fun observeFullDeviceScan(id: UUID) {
+        if (observedFullScanId == id && fullScanObserver != null) return
+        clearFullScanObserver()
+        observedFullScanId = id
+        val liveData = WorkManager.getInstance(applicationContext).getWorkInfoByIdLiveData(id)
+        val observer = Observer<WorkInfo> { info ->
+            if (info == null) return@Observer
+            val progress = info.progress
+            fullScanPercent = progress.getInt(FullDeviceScanWorker.KEY_PROGRESS_PERCENT, fullScanPercent)
+                .coerceIn(0, 100)
+            fullScanProcessed = progress.getInt(FullDeviceScanWorker.KEY_PROGRESS_PROCESSED, fullScanProcessed)
+            fullScanTotal = progress.getInt(FullDeviceScanWorker.KEY_PROGRESS_TOTAL, fullScanTotal)
+            fullScanStage = progress.getString(FullDeviceScanWorker.KEY_PROGRESS_STAGE) ?: fullScanStage
+
+            when (info.state) {
+                WorkInfo.State.SUCCEEDED -> {
+                    fullScanRunning = false
+                    fullScanPercent = 100
+                    fullScanStage = if (info.outputData.getBoolean(FullDeviceScanWorker.KEY_PARTIAL, true)) {
+                        "Завершено частично"
+                    } else {
+                        "Проверка завершена"
+                    }
+                    preferences.edit().remove(KEY_FULL_SCAN_WORK_ID).apply()
+                    clearFullScanObserver()
+                    showTab(currentTab)
+                }
+                WorkInfo.State.FAILED -> {
+                    fullScanRunning = false
+                    fullScanStage = "Ошибка сканирования"
+                    preferences.edit().remove(KEY_FULL_SCAN_WORK_ID).apply()
+                    clearFullScanObserver()
+                    showTab(currentTab)
+                }
+                WorkInfo.State.CANCELLED -> {
+                    fullScanRunning = false
+                    fullScanStage = "Сканирование остановлено"
+                    preferences.edit().remove(KEY_FULL_SCAN_WORK_ID).apply()
+                    clearFullScanObserver()
+                    showTab(currentTab)
+                }
+                WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED, WorkInfo.State.RUNNING -> {
+                    fullScanRunning = true
+                }
+            }
+            updateFullScanProgressViews()
+        }
+        fullScanLiveData = liveData
+        fullScanObserver = observer
+        liveData.observeForever(observer)
+    }
+
+    private fun updateFullScanProgressViews() {
+        runOnUiThread {
+            fullScanProgressBar?.progress = fullScanPercent.coerceIn(0, 100)
+            fullScanPercentView?.text = "$fullScanPercent%"
+            fullScanStageView?.text = fullScanStage
+            fullScanCountView?.text = if (fullScanTotal > 0) {
+                "$fullScanProcessed из $fullScanTotal объектов обработано"
+            } else {
+                "Составляется список доступных объектов…"
+            }
+        }
+    }
+
+    private fun cancelFullDeviceScan() {
+        val id = observedFullScanId ?: preferences.getString(KEY_FULL_SCAN_WORK_ID, null)
+            ?.let { runCatching { UUID.fromString(it) }.getOrNull() }
+        if (id != null) WorkManager.getInstance(applicationContext).cancelWorkById(id)
+    }
+
+    private fun clearFullScanObserver() {
+        val observer = fullScanObserver
+        val liveData = fullScanLiveData
+        if (observer != null && liveData != null) liveData.removeObserver(observer)
+        fullScanObserver = null
+        fullScanLiveData = null
+        observedFullScanId = null
+        fullScanProgressBar = null
+        fullScanPercentView = null
+        fullScanCountView = null
+        fullScanStageView = null
     }
 
     private fun startInstalledScan() {
@@ -5045,7 +5346,7 @@ class MainActivity : Activity() {
     private val UI_WARNING_STROKE = Color.rgb(129, 82, 45)
 
     companion object {
-        private const val APP_VERSION = "1.35"
+        private const val APP_VERSION = "1.36"
         private const val TAB_HOME = "home"
         private const val TAB_SCANNER = "scanner"
         private const val TAB_INTELLIGENCE = "intelligence"
@@ -5058,6 +5359,8 @@ class MainActivity : Activity() {
         private const val TAB_PRIVACY_CENTER = "privacy_center"
         private const val TAB_MORE = "more"
         private const val PREFS_NAME = "shield_local_data"
+        private const val KEY_FULL_SCAN_WORK_ID = "full_device_scan_work_id"
+
         private const val KEY_HISTORY = "history_json"
         private const val KEY_QUARANTINE = "quarantine_json"
         private const val KEY_MONITOR_URI = "monitor_tree_uri"

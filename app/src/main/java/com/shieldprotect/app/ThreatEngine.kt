@@ -26,9 +26,10 @@ object ThreatEngine {
         app: ApplicationInfo,
         info: PackageInfo,
         mlModel: PermissionMlModel? = null,
-        knownThreat: ThreatIntelIndicator? = null
+        knownThreat: ThreatIntelIndicator? = null,
+        includeSystemApps: Boolean = false
     ): ThreatFinding? {
-        if ((app.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return null
+        if (!includeSystemApps && (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0) return null
 
         val requested = info.requestedPermissions?.toSet() ?: emptySet()
         val services = info.services ?: emptyArray()
