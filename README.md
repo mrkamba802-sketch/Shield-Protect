@@ -17,9 +17,10 @@
 ### Настройка постоянной подписи
 
 1. Открой настройки репозитория GitHub: **Settings → Secrets and variables → Actions**.
-2. Создай четыре Repository Secrets с точными именами, указанными выше. Значения находятся в отдельном signing secrets файле, подготовленном для владельца репозитория.
-3. Сохрани keystore-файл в надёжном приватном месте. Не добавляй его, его Base64 или пароли в GitHub-код, README, Issues или логи.
-4. После сохранения секретов запусти workflow вручную или отправь новый коммит. Для установки и обновления используй артефакт `shield-protect-release-apk`, а не debug APK.
+2. Создай keystore на собственном компьютере командой `keytool -genkeypair -v -keystore shield-protect-release.jks -alias shield-protect -keyalg RSA -keysize 2048 -validity 10000`. Сохрани пароль и файл в надёжном приватном месте.
+3. Преобразуй keystore в Base64 (Linux/macOS: `base64 -w 0 shield-protect-release.jks`; на macOS без `-w`: `base64 shield-protect-release.jks | tr -d '\\n'`).
+4. Создай четыре Repository Secrets с точными именами, указанными выше: Base64 содержимое keystore, пароль хранилища, alias `shield-protect` и пароль ключа. Никогда не вставляй приватный ключ, его Base64 или пароли в GitHub-код, README, Issues, логи или чат.
+5. После сохранения секретов запусти workflow вручную или отправь новый коммит. Для установки и обновления используй артефакт `shield-protect-release-apk`, а не debug APK.
 
 ## Профессиональный обзор и сохранение результатов v1.28
 
