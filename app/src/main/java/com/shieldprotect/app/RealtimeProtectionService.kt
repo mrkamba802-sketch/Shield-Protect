@@ -230,21 +230,26 @@ class RealtimeProtectionService : Service() {
             }
 
             val hash = sha256(tempFile)
-            if (hash.uppercase(Locale.ROOT) in KNOWN_BAD_SHA256) score = 100
+            val knownThreat = ThreatIntelStore(this).findIndicator(hash)
+            if (knownThreat != null) score = 100
 
             if (score >= ALERT_SCORE) {
                 val mlDetails = mlPrediction?.let {
                     "Оценка локальной ML-модели по разрешениям: ${it.scorePercent}/100 " +
                         "(порог ${it.thresholdPercent}/100). Этот балл не подтверждает наличие вируса. "
                 } ?: "ML-модель не смогла оценить этот APK. "
+                val threatDetails = knownThreat?.let {
+                    "Совпадение с локальной базой MalwareBazaar: " +
+                        it.signature.ifBlank { "семейство не указано" } + ". "
+                }.orEmpty()
                 val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
                 val notification = Notification.Builder(this, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.ic_dialog_alert)
                     .setContentTitle("Shield Protect · подозрительный APK")
                     .setContentText("$displayName: обнаружено несколько рискованных признаков")
                     .setStyle(Notification.BigTextStyle().bigText(
-                        "Файл $displayName содержит сочетание функций с повышенным риском. " +
-                            "Это не подтверждённое обнаружение вируса. " + mlDetails +
+                        "Файл $displayName содержит рискованные признаки. " +
+                            "Это не подтверждённое обнаружение вируса. " + threatDetails + mlDetails +
                             "Не устанавливай файл, пока не проверишь его источник и назначение."
                     ))
                     .setAutoCancel(true)
@@ -300,6 +305,5 @@ class RealtimeProtectionService : Service() {
         private const val POLL_INTERVAL_MS = 8_000L
         private const val MAX_APK_BYTES = 150L * 1024L * 1024L
         private const val ALERT_SCORE = 8
-        private val KNOWN_BAD_SHA256 = emptySet<String>()
     }
 }
