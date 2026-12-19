@@ -86,11 +86,32 @@ class ScheduledSecurityScanWorker(
                 .putString(KEY_AUTO_FINDINGS_JSON, findingsJson.toString())
                 .apply()
 
+            ScanHistoryStore(applicationContext).record(
+                source = "Плановая проверка приложений",
+                status = "Завершено",
+                checkedCount = checked,
+                findingCount = findings.size,
+                reasons = findings.flatMap { it.reasons }
+            )
             postNewFindingsIfAllowed(findings, preferences)
             Result.success()
         } catch (_: SecurityException) {
+            ScanHistoryStore(applicationContext).record(
+                source = "Плановая проверка приложений",
+                status = "Не выполнено",
+                checkedCount = 0,
+                findingCount = 0,
+                reasons = emptyList()
+            )
             Result.failure()
         } catch (_: Exception) {
+            ScanHistoryStore(applicationContext).record(
+                source = "Плановая проверка приложений",
+                status = "Ошибка · повтор",
+                checkedCount = 0,
+                findingCount = 0,
+                reasons = emptyList()
+            )
             Result.retry()
         }
     }

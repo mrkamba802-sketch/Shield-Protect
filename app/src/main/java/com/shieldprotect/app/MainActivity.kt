@@ -71,6 +71,7 @@ class MainActivity : Activity() {
     private val secureVault by lazy { SecureVault(noBackupFilesDir) }
     private val personalProtectionProfileStore by lazy { PersonalProtectionProfileStore(noBackupFilesDir) }
     private val threatIntelStore by lazy { ThreatIntelStore(noBackupFilesDir) }
+    private val scanHistoryStore by lazy { ScanHistoryStore(this) }
 
     private var appFindings: List<AppFinding> = emptyList()
     private var checkedAppCount = 0
@@ -1509,8 +1510,8 @@ class MainActivity : Activity() {
         box.addView(space(4))
         box.addView(text("Это эвристический сигнал по разрешениям и компонентам, а не подтверждённое обнаружение вируса. Проверь издателя и источник приложения.", 10f, UI_MUTED))
         finding.reasons.take(3).forEach { reason ->
-            box.addView(space(5))
-            box.addView(text("• $reason", 10.5f, UI_MUTED))
+            box.addView(space(6))
+            addFindingExplanation(box, reason)
         }
         box.addView(space(8))
         box.addView(smallButton("Настройки приложения") {
@@ -1674,29 +1675,84 @@ class MainActivity : Activity() {
     private fun buildHistory(page: LinearLayout) {
         buildHeader(page, "История")
         page.addView(space(13))
-        val entries = historyEntries()
+        val scanEntries = scanHistoryStore.entries()
+        val firstStructuredScan = scanEntries.minOfOrNull { it.time } ?: Long.MAX_VALUE
+        val events = historyEntries().filter { entry ->
+            !isScanHistoryEvent(entry) || entry.time < firstStructuredScan
+        }
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        toolbar.addView(text("${entries.size}/50 событий", 12f, UI_MUTED),
-            LinearLayout.LayoutParams(0, -2, 1f))
+        toolbar.addView(
+            text("${scanEntries.size}/100 проверок · ${events.size}/50 событий", 11f, UI_MUTED),
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
         toolbar.addView(smallButton("Очистить") {
             AlertDialog.Builder(this)
                 .setTitle("Очистить историю?")
-                .setMessage("Удалить записи журнала?")
+                .setMessage("Удалить историю сканирований и журнал событий? Файлы и настройки приложения не затрагиваются.")
                 .setNegativeButton("Отмена", null)
                 .setPositiveButton("Очистить") { _, _ ->
                     preferences.edit().remove(KEY_HISTORY).apply()
+                    scanHistoryStore.clear()
                     showTab(TAB_HISTORY)
                 }
                 .show()
         })
         page.addView(toolbar)
-        page.addView(space(10))
-        if (entries.isEmpty()) {
-            emptyState(page, "◷", "Пока пусто", "История появится после проверок.")
-        } else entries.forEach { page.addView(historyCard(it)) }
+        page.addView(space(12))
+
+        sectionHeading(page, "История сканирований", "последние 100")
+        if (scanEntries.isEmpty()) {
+            emptyState(page, "◷", "Пока нет проверок", "Результаты ручного и фонового сканирования появятся здесь.")
+        } else {
+            scanEntries.forEach { page.addView(scanHistoryCard(it)) }
+        }
+
+        page.addView(space(8))
+        sectionHeading(page, "Другие события", "до 50")
+        if (events.isEmpty()) {
+            page.addView(text("Других событий пока нет.", 10.5f, UI_MUTED))
+        } else {
+            events.forEach { page.addView(historyCard(it)) }
+        }
+    }
+
+    private fun isScanHistoryEvent(entry: HistoryEntry): Boolean =
+        entry.category in setOf("Приложения", "Файл", "Файлы", "Автоскан") ||
+            (entry.category == "Ошибка" && entry.title.contains("провер", ignoreCase = true))
+
+    private fun scanHistoryCard(entry: ScanHistoryEntry): LinearLayout {
+        val box = card()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(
+            text(entry.source.uppercase(Locale.getDefault()), 9f, UI_ACCENT, true),
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        header.addView(statusBadge(
+            entry.status.uppercase(Locale.getDefault()),
+            entry.status == "Завершено" && entry.findingCount == 0
+        ))
+        box.addView(header)
+        box.addView(space(5))
+        box.addView(text(formatDate(entry.time), 10f, UI_MUTED))
+        box.addView(space(6))
+        box.addView(text(
+            "Проверено: ${entry.checkedCount} · сигналов: ${entry.findingCount}",
+            11.5f, UI_TEXT, true
+        ))
+        if (entry.categories.isNotEmpty()) {
+            box.addView(space(4))
+            box.addView(text("Категории: ${entry.categories.joinToString(" · ")}", 10f, UI_MUTED))
+        } else if (entry.findingCount == 0 && entry.status == "Завершено") {
+            box.addView(space(3))
+            box.addView(text("Категорий предупреждений не зафиксировано.", 10f, UI_MUTED))
+        }
+        return box
     }
 
     private fun refreshStoredScanResults() {
@@ -1797,6 +1853,13 @@ class MainActivity : Activity() {
                     appFindings = findings
                     checkedAppCount = checked
                     persistInstalledScanResults(findings, checked)
+                    scanHistoryStore.record(
+                        source = "Установленные приложения",
+                        status = "Завершено",
+                        checkedCount = checked,
+                        findingCount = findings.size,
+                        reasons = findings.flatMap { it.reasons }
+                    )
                     isBusy = false
                     saveHistory(
                         "Приложения",
@@ -1808,6 +1871,13 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
+                    scanHistoryStore.record(
+                        source = "Установленные приложения",
+                        status = "Ошибка",
+                        checkedCount = checked,
+                        findingCount = 0,
+                        reasons = emptyList()
+                    )
                     isBusy = false
                     saveHistory("Ошибка", "Проверка приложений", "Не завершена", e.message ?: "Неизвестная ошибка")
                     showTab(currentTab)
@@ -3503,6 +3573,13 @@ class MainActivity : Activity() {
                     pendingSelectedFileName = fileName
                     stagingForCleanup = null
                     lastFileReport = report
+                    scanHistoryStore.record(
+                        source = "Выбранный файл",
+                        status = "Завершено",
+                        checkedCount = 1,
+                        findingCount = if (report.score > 0) 1 else 0,
+                        reasons = report.reasons
+                    )
                     isBusy = false
                     saveHistory(
                         "Файл",
@@ -3515,6 +3592,13 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
                 stagingForCleanup?.delete()
                 runOnUiThread {
+                    scanHistoryStore.record(
+                        source = "Выбранный файл",
+                        status = "Ошибка",
+                        checkedCount = 0,
+                        findingCount = 0,
+                        reasons = emptyList()
+                    )
                     isBusy = false
                     saveHistory("Ошибка", "Проверка файла", "Не завершена", e.message ?: "Неизвестная ошибка")
                     AlertDialog.Builder(this)
@@ -3580,6 +3664,24 @@ class MainActivity : Activity() {
         else -> "$size Б"
     }
 
+    private fun addFindingExplanation(parent: LinearLayout, reason: String) {
+        val explanation = ThreatReasonExplainer.explain(reason)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = rounded(UI_BUTTON, UI_BORDER, 12)
+        }
+        panel.addView(text(explanation.category, 10.5f, UI_WARNING, true))
+        panel.addView(space(2))
+        panel.addView(text(reason, 10f, UI_TEXT))
+        panel.addView(space(3))
+        panel.addView(text(explanation.context, 10f, UI_MUTED))
+        parent.addView(panel, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(2) })
+    }
+
     private fun selectedFileReportCard(report: FileReport, canQuarantine: Boolean): LinearLayout {
         val box = card()
         val tone = when {
@@ -3601,8 +3703,8 @@ class MainActivity : Activity() {
             box.addView(space(9))
             box.addView(text("ЧТО НАЙДЕНО", 9f, tone, true))
             report.reasons.take(4).forEach { reason ->
-                box.addView(space(3))
-                box.addView(text("• $reason", 10.5f, UI_TEXT))
+                box.addView(space(6))
+                addFindingExplanation(box, reason)
             }
         } else {
             box.addView(space(8))
@@ -4036,7 +4138,7 @@ class MainActivity : Activity() {
     private val UI_WARNING_STROKE = Color.rgb(129, 82, 45)
 
     companion object {
-        private const val APP_VERSION = "1.30"
+        private const val APP_VERSION = "1.31"
         private const val TAB_HOME = "home"
         private const val TAB_SCANNER = "scanner"
         private const val TAB_INTELLIGENCE = "intelligence"

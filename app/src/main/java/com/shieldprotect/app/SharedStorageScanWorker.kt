@@ -33,6 +33,13 @@ class SharedStorageScanWorker(
                 .putInt(KEY_LAST_APKS, 0)
                 .putInt(KEY_LAST_FINDINGS, 0)
                 .apply()
+            ScanHistoryStore(applicationContext).record(
+                source = "Общая память",
+                status = "Ожидает разрешения",
+                checkedCount = 0,
+                findingCount = 0,
+                reasons = emptyList()
+            )
             return Result.success()
         }
 
@@ -71,15 +78,36 @@ class SharedStorageScanWorker(
                 .putString(KEY_LAST_FINDINGS_JSON, findingsJson.toString())
                 .apply()
 
+            ScanHistoryStore(applicationContext).record(
+                source = "Общая память",
+                status = if (result.truncated) "Частично завершено" else "Завершено",
+                checkedCount = result.apkFilesChecked,
+                findingCount = result.suspiciousApks.size,
+                reasons = result.suspiciousApks.flatMap { it.reasons }
+            )
             postFindings(result.suspiciousApks, preferences)
             Result.success()
         } catch (_: SecurityException) {
+            ScanHistoryStore(applicationContext).record(
+                source = "Общая память",
+                status = "Ограниченный доступ",
+                checkedCount = 0,
+                findingCount = 0,
+                reasons = emptyList()
+            )
             preferences.edit()
                 .putLong(KEY_LAST_SCAN, System.currentTimeMillis())
                 .putString(KEY_LAST_SUMMARY, "Android не предоставил доступ к некоторым файлам. Проверь разрешение в настройках.")
                 .apply()
             Result.success()
         } catch (_: Exception) {
+            ScanHistoryStore(applicationContext).record(
+                source = "Общая память",
+                status = "Ошибка · повтор",
+                checkedCount = 0,
+                findingCount = 0,
+                reasons = emptyList()
+            )
             Result.retry()
         }
     }
