@@ -427,7 +427,7 @@ class FullDeviceScanWorker(
                 .setOnlyAlertOnce(true)
                 .setProgress(100, safePercent, false)
                 .build()
-            manager.notify(NOTIFICATION_ID, notification)
+            runCatching { manager.notify(NOTIFICATION_ID, notification) }
             lastNotificationPercent = safePercent
             lastNotificationStage = stage
         }
