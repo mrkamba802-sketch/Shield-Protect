@@ -45,6 +45,7 @@ object SharedStorageScanner {
         var truncated = false
 
         val packageManager = context.packageManager
+        val threatIntelStore = ThreatIntelStore(context)
         val parseFlags = PackageManager.GET_PERMISSIONS or
             PackageManager.GET_SERVICES or
             PackageManager.GET_SIGNING_CERTIFICATES
@@ -125,7 +126,8 @@ object SharedStorageScanner {
                         info = parsed,
                         fileName = child.name,
                         fileLastModified = child.lastModified(),
-                        mlModel = PermissionMlModel.get(context)
+                        mlModel = PermissionMlModel.get(context),
+                        knownThreat = threatIntelStore.findIndicator(child)
                     )?.let { suspicious.add(it) }
                 } catch (_: SecurityException) {
                     unreadable++
