@@ -1514,7 +1514,7 @@ class MainActivity : Activity() {
         addPrivacyDataRow(
             trafficCard,
             "Не отправляется этим запросом",
-            "APK и другие файлы, их содержимое, имена файлов, проверяемые локальные SHA-256 и ID устройства."
+            "Код запроса не добавляет APK и другие файлы, их содержимое, имена файлов, локальные SHA-256 или ID устройства."
         )
         addPrivacyDataRow(
             trafficCard,
@@ -1582,6 +1582,13 @@ class MainActivity : Activity() {
     }
 
     private fun confirmClearScanData() {
+        if (isBusy) {
+            AlertDialog.Builder(this)
+                .setMessage("Сначала заверши текущую проверку, затем очисти её сохранённые результаты.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("Очистить историю проверок?")
             .setMessage(
@@ -1612,6 +1619,9 @@ class MainActivity : Activity() {
                 appFindings = emptyList()
                 checkedAppCount = 0
                 displayedInstalledScanTime = 0L
+                val notificationManager = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
+                notificationManager.cancel(ScheduledSecurityScanWorker.AUTO_SCAN_NOTIFICATION_ID)
+                notificationManager.cancel(SharedStorageScanWorker.NOTIFICATION_ID)
                 showTab(TAB_PRIVACY_CENTER)
                 AlertDialog.Builder(this)
                     .setMessage("История и сохранённые результаты сканирования очищены.")
@@ -2103,7 +2113,7 @@ class MainActivity : Activity() {
                         "Приложения",
                         "Проверка установленных приложений",
                         "Проверено: $checked · замечаний: ${findings.size}",
-                        findings.take(8).joinToString("; ") { it.label + ": " + it.reasons.take(2).joinToString(", ") }
+                        "Подробности доступны на экране результатов; имена приложений и причины не дублируются в журнале."
                     )
                     showTab(currentTab)
                 }
@@ -2117,7 +2127,7 @@ class MainActivity : Activity() {
                         reasons = emptyList()
                     )
                     isBusy = false
-                    saveHistory("Ошибка", "Проверка приложений", "Не завершена", e.message ?: "Неизвестная ошибка")
+                    saveHistory("Ошибка", "Проверка приложений", "Не завершена", "Технические подробности показаны на экране и не сохраняются в журнале.")
                     showTab(currentTab)
                 }
             }
@@ -3821,9 +3831,9 @@ class MainActivity : Activity() {
                     isBusy = false
                     saveHistory(
                         "Файл",
-                        report.fileName,
+                        "Проверка выбранного файла",
                         "Тип: ${report.detectedType} · ${report.risk}",
-                        "SHA-256: ${report.sha256}"
+                        "Имя и SHA-256 файла не дублируются в журнале событий."
                     )
                     showTab(TAB_SCANNER)
                 }
@@ -3838,7 +3848,7 @@ class MainActivity : Activity() {
                         reasons = emptyList()
                     )
                     isBusy = false
-                    saveHistory("Ошибка", "Проверка файла", "Не завершена", e.message ?: "Неизвестная ошибка")
+                    saveHistory("Ошибка", "Проверка файла", "Не завершена", "Технические подробности показаны на экране и не сохраняются в журнале.")
                     AlertDialog.Builder(this)
                         .setTitle("Не удалось проверить файл")
                         .setMessage(e.message ?: "Файл недоступен или имеет неподдерживаемый формат.")
@@ -3983,7 +3993,7 @@ class MainActivity : Activity() {
             writeQuarantineEntries(entries)
             source.delete()
             pendingSelectedFile = null
-            saveHistory("Карантин", pendingSelectedFileName, "Копия сохранена в закрытой папке приложения", report.sha256)
+            saveHistory("Карантин", "Копия помещена в карантин", "Сохранено в закрытой папке приложения", "Имя файла и SHA-256 доступны только на экране карантина.")
             AlertDialog.Builder(this)
                 .setTitle("Копия помещена в карантин")
                 .setMessage("Копия файла сохранена в закрытой папке Shield Protect. Исходный файл не удалён. Карантин приложения не отключает уже установленную программу.")
@@ -4059,7 +4069,7 @@ class MainActivity : Activity() {
                 .setPositiveButton("Удалить") { _, _ ->
                     quarantineFile(entry).delete()
                     writeQuarantineEntries(quarantineEntries().filterNot { it.id == entry.id })
-                    saveHistory("Карантин", entry.originalName, "Копия удалена", entry.sha256)
+                    saveHistory("Карантин", "Копия удалена", "Удалено из карантина", "Имя файла и SHA-256 не дублируются в журнале событий.")
                     showTab(TAB_QUARANTINE)
                 }
                 .show()
@@ -4093,7 +4103,7 @@ class MainActivity : Activity() {
                     ?: throw IllegalStateException("Не удалось открыть место сохранения")
                 output.use { target -> source.inputStream().use { input -> input.copyTo(target) } }
                 runOnUiThread {
-                    saveHistory("Карантин", source.name, "Копия экспортирована через системный диалог", "")
+                    saveHistory("Карантин", "Экспорт копии", "Передана через системный диалог", "")
                     AlertDialog.Builder(this)
                         .setTitle("Файл сохранён")
                         .setMessage("Копия экспортирована через системный диалог. Экспорт не устанавливает и не запускает файл.")

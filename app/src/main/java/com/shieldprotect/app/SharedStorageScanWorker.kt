@@ -181,7 +181,7 @@ class SharedStorageScanWorker(
         const val KEY_LAST_FINDINGS_JSON = "shared_storage_findings_json"
         const val KEY_NOTIFIED = "shared_storage_notified"
         const val CHANNEL_ID = "shield_shared_storage_alerts"
-        private const val NOTIFICATION_ID = 4501
+        const val NOTIFICATION_ID = 4501
         private const val NOTIFICATION_REQUEST_CODE = 4502
         private const val MAX_KEYS = 100
     }

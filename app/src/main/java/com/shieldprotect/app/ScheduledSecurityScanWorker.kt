@@ -190,7 +190,7 @@ class ScheduledSecurityScanWorker(
         const val KEY_AUTO_FINDINGS_JSON = "auto_scan_findings_json"
         const val KEY_AUTO_NOTIFIED = "auto_scan_notified"
         const val CHANNEL_ID = "shield_scheduled_alerts"
-        private const val AUTO_SCAN_NOTIFICATION_ID = 4401
+        const val AUTO_SCAN_NOTIFICATION_ID = 4401
         private const val NOTIFICATION_REQUEST_CODE = 4402
         private const val MAX_NOTIFIED_KEYS = 100
     }
