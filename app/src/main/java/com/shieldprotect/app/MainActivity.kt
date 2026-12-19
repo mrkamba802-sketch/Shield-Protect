@@ -71,7 +71,9 @@ class MainActivity : Activity() {
     private val secureVault by lazy { SecureVault(noBackupFilesDir) }
     private val personalProtectionProfileStore by lazy { PersonalProtectionProfileStore(noBackupFilesDir) }
     private val threatIntelStore by lazy { ThreatIntelStore(noBackupFilesDir) }
+    private val threatIntelSyncHistoryStore by lazy { ThreatIntelSyncHistoryStore(noBackupFilesDir) }
     private val scanHistoryStore by lazy { ScanHistoryStore(this) }
+    private var threatIntelSyncRunning = false
 
     private var appFindings: List<AppFinding> = emptyList()
     private var checkedAppCount = 0
@@ -1078,6 +1080,42 @@ class MainActivity : Activity() {
                     .show()
             }, fullWidth())
         }
+
+        signatures.addView(space(10))
+        signatures.addView(text("ИСТОРИЯ СИНХРОНИЗАЦИЙ", 10f, UI_ACCENT, true))
+        val syncEntries = try { threatIntelSyncHistoryStore.entries() } catch (_: Exception) { emptyList() }
+        if (syncEntries.isEmpty()) {
+            signatures.addView(space(4))
+            signatures.addView(text("Запросы ещё не выполнялись.", 10.5f, UI_MUTED))
+        } else {
+            syncEntries.take(5).forEach { entry ->
+                signatures.addView(space(5))
+                val statusLabel = when (entry.status) {
+                    ThreatIntelSyncStatus.SUCCESS -> "Успешно"
+                    ThreatIntelSyncStatus.FAILED -> "Ошибка"
+                    ThreatIntelSyncStatus.CANCELLED -> "Отменено"
+                }
+                signatures.addView(text("${formatDate(entry.timestamp)} · $statusLabel", 10.5f, UI_TEXT, true))
+                if (entry.status == ThreatIntelSyncStatus.SUCCESS) {
+                    signatures.addView(text(
+                        "Получено: ${entry.received} · новых: ${entry.added} · всего: ${entry.totalStored}",
+                        10f, UI_MUTED
+                    ))
+                }
+            }
+        }
+        if (threatIntelSyncRunning) {
+            signatures.addView(space(7))
+            signatures.addView(smallButton("Отменить синхронизацию") {
+                if (threatIntelStore.cancelCurrentSync()) {
+                    AlertDialog.Builder(this)
+                        .setMessage("Запрос отменяется. Журнал сохранит только статус отмены и числовые счётчики.")
+                        .setPositiveButton("ОК", null)
+                        .show()
+                }
+            }, fullWidth())
+        }
+        
         page.addView(signatures)
 
         page.addView(space(8))
@@ -1146,11 +1184,24 @@ class MainActivity : Activity() {
             showThreatIntelApiKeyDialog()
             return
         }
+        threatIntelSyncRunning = true
         setBusy(true)
         thread(name = "shield-threat-intel-sync") {
             try {
                 val result = threatIntelStore.syncRecentDetections(168)
                 runOnUiThread {
+                    try {
+                        threatIntelSyncHistoryStore.record(
+                            ThreatIntelSyncHistoryEntry(
+                                timestamp = System.currentTimeMillis(),
+                                status = ThreatIntelSyncStatus.SUCCESS,
+                                received = result.received,
+                                added = result.added,
+                                totalStored = result.totalStored
+                            )
+                        )
+                    } catch (_: Exception) { }
+                    threatIntelSyncRunning = false
                     setBusy(false)
                     saveHistory(
                         "Threat Intelligence",
@@ -1168,12 +1219,31 @@ class MainActivity : Activity() {
                         )
                         .setPositiveButton("ОК") { _, _ -> showTab(TAB_INTELLIGENCE) }
                         .show()
+                    showTab(TAB_INTELLIGENCE)
                 }
             } catch (error: Exception) {
+                val cancelled = error is ThreatIntelSyncCancelledException
                 runOnUiThread {
+                    try {
+                        threatIntelSyncHistoryStore.record(
+                            ThreatIntelSyncHistoryEntry(
+                                timestamp = System.currentTimeMillis(),
+                                status = if (cancelled) ThreatIntelSyncStatus.CANCELLED else ThreatIntelSyncStatus.FAILED
+                            )
+                        )
+                    } catch (_: Exception) { }
+                    threatIntelSyncRunning = false
                     setBusy(false)
-                    showThreatIntelError(error)
                     showTab(TAB_INTELLIGENCE)
+                    if (cancelled) {
+                        AlertDialog.Builder(this)
+                            .setTitle("Синхронизация отменена")
+                            .setMessage("Запрос остановлен. В локальном журнале сохранён только статус отмены без текста ошибки, ключа или данных запроса.")
+                            .setPositiveButton("ОК", null)
+                            .show()
+                    } else {
+                        showThreatIntelError(error)
+                    }
                 }
             }
         }
@@ -1530,6 +1600,7 @@ class MainActivity : Activity() {
         val intelCount = try { threatIntelStore.indicatorCount().toString() } catch (_: Exception) { "недоступна" }
         val scanCount = try { scanHistoryStore.entries().size } catch (_: Exception) { 0 }
         val eventCount = try { historyEntries().size } catch (_: Exception) { 0 }
+        val intelSyncHistoryCount = try { threatIntelSyncHistoryStore.entries().size } catch (_: Exception) { 0 }
         val dataCard = card()
         addPrivacyDataRow(
             dataCard,
@@ -1541,6 +1612,7 @@ class MainActivity : Activity() {
             "Threat Intelligence",
             "${if (intelKeyPresent) "API-ключ сохранён" else "API-ключ не сохранён"} · индикаторов: $intelCount."
         )
+        addPrivacyDataRow(dataCard, "История синхронизаций Threat Intelligence", "$intelSyncHistoryCount записей (до 30 последних запросов).")
         addPrivacyDataRow(dataCard, "История сканирований", "$scanCount записей.")
         addPrivacyDataRow(dataCard, "Журнал событий", "$eventCount записей.")
         addPrivacyDataRow(
@@ -1567,6 +1639,10 @@ class MainActivity : Activity() {
         page.addView(space(6))
         page.addView(actionButton("Удалить API-ключ и базу угроз", false) {
             confirmClearThreatIntel()
+        }, fullWidth())
+        page.addView(space(6))
+        page.addView(actionButton("Очистить журнал синхронизаций Threat Intelligence", false) {
+            confirmClearThreatIntelHistory()
         }, fullWidth())
         page.addView(space(9))
         page.addView(text(
@@ -1660,6 +1736,32 @@ class MainActivity : Activity() {
                         .show()
                 } catch (error: Exception) {
                     showAntiDoxStorageError(error)
+                }
+            }
+            .show()
+    }
+
+    private fun confirmClearThreatIntelHistory() {
+        if (isBusy) {
+            AlertDialog.Builder(this)
+                .setMessage("Сначала дождись завершения текущей операции.")
+                .setPositiveButton("ОК", null)
+                .show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Очистить журнал синхронизаций?")
+            .setMessage("Будут удалены только локальные записи времени, статуса и числовых счётчиков последних запросов. API-ключ и база индикаторов останутся.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Очистить") { _, _ ->
+                try {
+                    threatIntelSyncHistoryStore.clear()
+                    showTab(TAB_PRIVACY_CENTER)
+                } catch (error: Exception) {
+                    AlertDialog.Builder(this)
+                        .setMessage(error.message ?: "Не удалось очистить журнал.")
+                        .setPositiveButton("ОК", null)
+                        .show()
                 }
             }
             .show()
@@ -4391,7 +4493,7 @@ class MainActivity : Activity() {
     private val UI_WARNING_STROKE = Color.rgb(129, 82, 45)
 
     companion object {
-        private const val APP_VERSION = "1.32"
+        private const val APP_VERSION = "1.33"
         private const val TAB_HOME = "home"
         private const val TAB_SCANNER = "scanner"
         private const val TAB_INTELLIGENCE = "intelligence"

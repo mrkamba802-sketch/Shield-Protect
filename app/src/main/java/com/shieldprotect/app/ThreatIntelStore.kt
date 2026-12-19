@@ -33,6 +33,8 @@ internal data class ThreatIntelSyncResult(
     val updatedAt: Long
 )
 
+internal class ThreatIntelSyncCancelledException : Exception("Синхронизация отменена пользователем.")
+
 /**
  * Optional MalwareBazaar recent-detection feed.
  *
@@ -50,6 +52,28 @@ internal class ThreatIntelStore(
 
     @Volatile
     private var cachedSnapshot: Snapshot? = null
+
+    @Volatile
+    private var activeConnection: HttpsURLConnection? = null
+
+    @Volatile
+    private var syncInProgress = false
+
+    @Volatile
+    private var cancellationRequested = false
+
+    fun cancelCurrentSync(): Boolean {
+        synchronized(this) {
+            if (!syncInProgress) return false
+            cancellationRequested = true
+            activeConnection?.disconnect()
+            return true
+        }
+    }
+
+    private fun ensureNotCancelled() {
+        if (cancellationRequested) throw ThreatIntelSyncCancelledException()
+    }
 
     fun hasApiKey(): Boolean = authFile.isFile && authFile.length() > MIN_ENCRYPTED_BYTES
 
@@ -98,58 +122,80 @@ internal class ThreatIntelStore(
 
     fun syncRecentDetections(hours: Int = DEFAULT_LOOKBACK_HOURS): ThreatIntelSyncResult {
         require(hours in 1..168) { "Период обновления должен быть от 1 до 168 часов." }
-        val apiKey = readEncryptedKey()
-            ?: throw IllegalStateException("Сначала добавь API-ключ MalwareBazaar.")
-
-        val response = requestRecentDetections(apiKey, hours)
-        val status = response.optString("query_status")
-        if (status != "ok" && status != "no_results") {
-            val detail = response.optString("message").take(160)
-            throw IllegalStateException(
-                if (detail.isNotBlank()) "MalwareBazaar: $detail"
-                else "MalwareBazaar вернул статус: $status"
-            )
-        }
-
-        val data = response.optJSONArray("data") ?: JSONArray()
-        val fresh = linkedMapOf<String, ThreatIntelIndicator>()
-        for (index in 0 until data.length()) {
-            val item = data.optJSONObject(index) ?: continue
-            val hash = ThreatIntelHash.normalize(item.optString("sha256_hash")) ?: continue
-
-            fresh[hash] = ThreatIntelIndicator(
-                sha256 = hash,
-                signature = item.optString("signature").trim().take(MAX_LABEL_CHARS),
-                firstSeen = item.optString("first_seen").trim().take(40)
-            )
-            if (fresh.size >= MAX_SYNC_ITEMS) break
-        }
-
-        val now = System.currentTimeMillis()
         synchronized(this) {
-            val existing = snapshot()
-            val merged = linkedMapOf<String, ThreatIntelIndicator>()
-            fresh.forEach { (hash, indicator) -> merged[hash] = indicator }
-            existing.items.forEach { indicator ->
-                if (indicator.sha256 !in merged && merged.size < MAX_DATABASE_ITEMS) {
-                    merged[indicator.sha256] = indicator
-                }
+            check(!syncInProgress) { "Синхронизация уже выполняется." }
+            syncInProgress = true
+            cancellationRequested = false
+        }
+
+        try {
+            ensureNotCancelled()
+            val apiKey = readEncryptedKey()
+                ?: throw IllegalStateException("Сначала добавь API-ключ MalwareBazaar.")
+
+            val response = requestRecentDetections(apiKey, hours)
+            ensureNotCancelled()
+            val status = response.optString("query_status")
+            if (status != "ok" && status != "no_results") {
+                val detail = response.optString("message").take(160)
+                throw IllegalStateException(
+                    if (detail.isNotBlank()) "MalwareBazaar: $detail"
+                    else "MalwareBazaar вернул статус: $status"
+                )
             }
 
-            val bounded = merged.values.take(MAX_DATABASE_ITEMS)
-            val updated = Snapshot(
-                updatedAt = now,
-                items = bounded,
-                byHash = bounded.associateBy { it.sha256 }
-            )
-            writeSnapshot(updated)
-            cachedSnapshot = updated
-            return ThreatIntelSyncResult(
-                received = fresh.size,
-                added = (fresh.keys - existing.byHash.keys).size,
-                totalStored = updated.items.size,
-                updatedAt = now
-            )
+            val data = response.optJSONArray("data") ?: JSONArray()
+            val fresh = linkedMapOf<String, ThreatIntelIndicator>()
+            for (index in 0 until data.length()) {
+                ensureNotCancelled()
+                val item = data.optJSONObject(index) ?: continue
+                val hash = ThreatIntelHash.normalize(item.optString("sha256_hash")) ?: continue
+
+                fresh[hash] = ThreatIntelIndicator(
+                    sha256 = hash,
+                    signature = item.optString("signature").trim().take(MAX_LABEL_CHARS),
+                    firstSeen = item.optString("first_seen").trim().take(40)
+                )
+                if (fresh.size >= MAX_SYNC_ITEMS) break
+            }
+
+            val now = System.currentTimeMillis()
+            synchronized(this) {
+                ensureNotCancelled()
+                val existing = snapshot()
+                val merged = linkedMapOf<String, ThreatIntelIndicator>()
+                fresh.forEach { (hash, indicator) -> merged[hash] = indicator }
+                existing.items.forEach { indicator ->
+                    if (indicator.sha256 !in merged && merged.size < MAX_DATABASE_ITEMS) {
+                        merged[indicator.sha256] = indicator
+                    }
+                }
+
+                val bounded = merged.values.take(MAX_DATABASE_ITEMS)
+                val updated = Snapshot(
+                    updatedAt = now,
+                    items = bounded,
+                    byHash = bounded.associateBy { it.sha256 }
+                )
+                writeSnapshot(updated)
+                cachedSnapshot = updated
+                syncInProgress = false
+                return ThreatIntelSyncResult(
+                    received = fresh.size,
+                    added = (fresh.keys - existing.byHash.keys).size,
+                    totalStored = updated.items.size,
+                    updatedAt = now
+                )
+            }
+        } catch (error: Exception) {
+            if (cancellationRequested) throw ThreatIntelSyncCancelledException()
+            throw error
+        } finally {
+            synchronized(this) {
+                activeConnection = null
+                syncInProgress = false
+                cancellationRequested = false
+            }
         }
     }
 
@@ -165,10 +211,13 @@ internal class ThreatIntelStore(
             useCaches = false
         }
 
+        activeConnection = connection
         try {
+            ensureNotCancelled()
             val body = "query=recent_detections&hours=$hours"
                 .toByteArray(StandardCharsets.UTF_8)
             connection.outputStream.use { output -> output.write(body) }
+            ensureNotCancelled()
             val statusCode = connection.responseCode
             require(statusCode in 200..299) {
                 "Сервер MalwareBazaar вернул HTTP $statusCode."
@@ -178,6 +227,7 @@ internal class ThreatIntelStore(
             }
             return JSONObject(text)
         } finally {
+            if (activeConnection === connection) activeConnection = null
             connection.disconnect()
         }
     }
